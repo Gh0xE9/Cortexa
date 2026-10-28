@@ -113,15 +113,22 @@ npm test           # 67 例，全绿再提 PR
 
 ## `src/scripts/` 目录是空的，这是正常的
 
-插件内置的 hook 脚本库不随源码发布，原因见 `src/scripts/README.md`。
+插件内置的 hook 脚本库属于闭源资产，原因见 `src/scripts/README.md`。由此带来两个后果，先看清楚再排查别的：
 
-`src/scripts.json` 里的索引仍然保留着，想用哪个就自己写一个同名文件丢进去：
+| 想干的事 | 现在能不能 | 说明 |
+| :-- | :-- | :-- |
+| 装扩展、用面板、跑页面扫描与规则中心 | **能** | 这些逻辑全在 `src/` 里 |
+| AntiDebug Breaker 里启用内置 hook 脚本 | **不能** | `scripts/<id>.js` 不在仓库里，会报 `SCRIPT_SOURCE_UNAVAILABLE` |
 
+注入 hook 时还会连带加载页面侧运行时 `scripts/adb_runtime.js`，它同样不随源码发布。这个运行时往页面里挂一个冻结的 `window.__ADB_OBSERVER__`，hook 脚本靠它互相识别与回传事件：
+
+```js
+window.__ADB_OBSERVER__.isInstalled(scriptId)   // 这个脚本是否已经挂过
+window.__ADB_OBSERVER__.installed(scriptId)     // 标记已安装 + 上报一条 installed 事件
+window.__ADB_OBSERVER__.emit(scriptId, type, payload)
 ```
-src/scripts/<id>.js      # id 对应 scripts.json 里每个条目的 id
-```
 
-重启扩展后，那些条目就会真正可用。
+所以想在本仓库里跑通 hook，得自己补两样：`src/scripts/adb_runtime.js`（按上面三个接口实现一个即可）和你自己的 `src/scripts/<id>.js`（`id` 对应 `src/scripts.json` 里的条目）。补完重启扩展，那些条目就会真正可用。
 
 ## 装不上时先看这几条
 

@@ -48,9 +48,14 @@ npm run build:ui     # → src/popup/agent.bundle.js
 
 ## `src/scripts/` 是空的，这是正常的
 
-插件内置的 AntiDebug Breaker hook 脚本库属于闭源资产，不在这次开源范围内。所以 clone 下来构建出来的扩展**能装、界面能用，但没有任何内置 hook 脚本**。
+插件内置的 AntiDebug Breaker hook 脚本库属于闭源资产，不在这次开源范围内。所以 clone 下来构建出来的扩展**能装、面板能用、页面扫描和规则中心都正常，但没有内置 hook 脚本**——在 ADB 面板里启用任何一条都会报 `SCRIPT_SOURCE_UNAVAILABLE`。
 
-`src/scripts.json` 里的索引仍然保留，你可以按 `<id>.js` 写自己的脚本丢进 `src/scripts/`，插件会照常加载。详见 `src/scripts/README.md`。
+连页面侧运行时 `scripts/adb_runtime.js` 也不在仓库里，而 hook 脚本是通过它往页面里挂东西的。想在本仓库里把 hook 这条链路跑通，得自己补两样：
+
+1. `src/scripts/adb_runtime.js`——挂一个冻结的 `window.__ADB_OBSERVER__`，至少实现 `isInstalled(id)` / `installed(id)` / `emit(id, type, payload)` 三个方法（细节见 `BUILD.md`）；
+2. `src/scripts/<id>.js`——你自己写的 hook，`id` 对应 `src/scripts.json` 里的条目。
+
+不想碰这块也完全不影响改界面、i18n、扫描逻辑和智能体那一侧。
 
 ## 提交改动
 
