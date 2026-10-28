@@ -119,6 +119,12 @@ MAPUS 可运行在 DeepSeek Harness，也可自定义自己的大模型，智能
 
 ---
 
+## 自己改
+
+源码在 `src/`，`npm install && npm test` 就能跑起来，`src/` 可以直接加载进 Chrome 调试。构建、打 crx、目录导览见 [BUILD.md](./BUILD.md)；提交改动的约定（含 `src/scripts/` 为什么是空的）见 [CONTRIBUTING.md](./CONTRIBUTING.md)。
+
+---
+
 ## 上游项目与致谢
 
 MAPUS 站在这几个开源项目的基础上，建议给它们点个 Star
@@ -144,7 +150,7 @@ MAPUS 站在这几个开源项目的基础上，建议给它们点个 Star
 ---
 
 <div align="center">
-<sub>MAPUS · v3.0.1 · 面向浏览器端的智能体渗透测试插件</sub>
+<sub>MAPUS · v3.0.3 · 面向浏览器端的智能体渗透测试插件</sub>
 
 
 <sub>本项目仅用于已获授权的安全测试、应急响应与自有资产排查 · 使用前请阅读 <a href="#法律合规与免责声明">法律合规与免责声明</a></sub>

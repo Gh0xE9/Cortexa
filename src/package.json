@@ -8,15 +8,16 @@
     "build": "node build/ui.mjs && node build/build.mjs --level=mid",
     "build:min": "node build/ui.mjs && node build/build.mjs --level=min",
     "build:max": "node build/ui.mjs && node build/build.mjs --level=max",
-    "pack": "npm run pack:crx && npm run pack:dsh",
     "pack:crx": "node build/ui.mjs && node build/build.mjs --level=max && node build/pack.mjs",
-    "pack:dsh": "bash tools/pack-dsh.sh",
     "pack:min": "node build/ui.mjs && node build/build.mjs --level=min && node build/pack.mjs",
     "test": "node --test"
   },
   "devDependencies": {
+    "acorn": "^8.15.0",
+    "acorn-jsx": "^5.3.2",
     "esbuild": "^0.28.2",
     "javascript-obfuscator": "^5.9.0",
+    "jsdom": "^26.1.0",
     "react": "^18.3.1",
     "react-dom": "^18.3.1"
   }

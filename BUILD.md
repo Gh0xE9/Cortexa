@@ -99,6 +99,18 @@ npm run build:ui
 
 然后回扩展页点「重新加载」。改其他任何文件都不需要。
 
+## 跑测试
+
+用例在 `src/tests/`，`node:test` 写的，不需要浏览器：
+
+```bash
+cd src
+npm install        # 只有第一次：jsdom / acorn / esbuild / react 这些开发依赖
+npm test           # 67 例，全绿再提 PR
+```
+
+`npm install` 只装开发依赖，装完 `src/` 仍然可以直接加载进 Chrome，两者互不影响。CI 在这份仓库的每次 push 和 PR 上跑 `npm test` + `npm run build:min`，PR 页面能直接看到结果。
+
 ## `src/scripts/` 目录是空的，这是正常的
 
 插件内置的 hook 脚本库不随源码发布，原因见 `src/scripts/README.md`。
