@@ -1,5 +1,36 @@
 # CHANGELOG
 
+## [3.0.4] - 2026-10-28 - @IceCliffs
+
+界面能用了，但不好看也不好读：字号在 10–11px 一片，图标点击区 26px，窄宽度下
+导航被塞进横向滚动区，工作台的 tabs 还按 `top: 57px` 硬吸顶，topbar 一换行就
+压住下面的内容。这一版把视觉与可读性整体过了一遍，来自 PR #1（@Me7eorite）。
+
+- 新增 `ui/tokens.css`：亮/暗两套设计令牌，管住表面三级、边框两级、文字三级、
+  强调与语义色（danger / warn / ok / purple 各有 soft 底）、圆角（容器 10px、
+  控件 7px）、阴影与字体栈。亮色正文 `#182230` 对白底对比度 > 12:1，辅助色
+  ≥ 4.5:1，等级不只靠色相表达
+- 新增 `ui/base.css`：统一 `:focus-visible` 焦点环、`::selection` 配色，
+  并在 `prefers-reduced-motion: reduce` 下关闭过渡
+- 弹窗侧边栏：顶栏拆成两层（品牌与总开关一行、域名独占一行，用 `flex order`
+  实现，不动 DOM 与 `#hostLine` 的写入）；图标点击区从 26px 提到 32px，小号 28px；
+  导航改 `flex-wrap`，320px 下七个入口全部可见，不再藏进横向滚动区；
+  正文 12.5–13px、说明与代码 ≥ 12px
+- 工作台：tabs 回到普通文档流，去掉 `top: 57px` 吸顶，消除中等宽度/缩放下
+  topbar 换行后的遮挡与空隙；`.launch.compact` 在 ≤ 820px 走单列；
+  控件高度统一 34px（小号按钮 28px），输入框与文本域补上可见聚焦环
+- 两个页面 `<head>` 在原有样式之后加载这两份 CSS，`build/build.mjs` 把
+  `ui/*.css` 一并拷进产物
+
+所有改动只覆盖变量、字号、间距与控件高度，**不碰**显隐协议
+（`.active` / `.show` / `.open` / `.expanded` / `.hidden` / `[hidden]`）与任何
+ID、类名，主题的存储与切换逻辑（`data-theme`）也未改；每段末尾都写了回退方式，
+整段删除即恢复原样式。
+
+版本号 3.0.3 -> 3.0.4（经授权发布）。`dsh-mapus` 自 3.0.3 起已独立成仓库
+（[`icecliffs/dsh-mapus`](https://github.com/icecliffs/dsh-mapus)），版本号各走各的，
+本次不跟随。
+
 ## [3.0.3] - 2026-10-28 - @IceCliffs
 
 界面原本只有中文，而且文案散落在 HTML 与各页脚本里，没有可切换的地方。这次补了

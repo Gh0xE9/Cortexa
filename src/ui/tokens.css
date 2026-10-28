@@ -1,15 +1,5 @@
-/* ============================================================
-   MAPUS ui/tokens.css — 共享设计令牌（popup 侧边栏 + dashboard 工作台）
-   机制：复刻原两套 CSS 的主题选择器结构（:root / prefers-color-scheme /
-   :root[data-theme="dark"]），并在两套 CSS 之后加载，仅覆盖变量，
-   不触碰任何状态类或显隐协议。主题存储与切换逻辑（data-theme 属性）
-   完全不变。
-   对应规格：亮 #F6F7F9/#FFFFFF/#182230/#526176/#2459D3/#D9DFE7；
-             暗 #101318/#181D25/#E6ECF3/#A6B2C2/#8BAEFF/#343E4D。
-   ============================================================ */
 
 :root {
-  /* 表面与边框 */
   --bg: #f6f7f9;
   --surface: #ffffff;
   --surface-2: #fafbfc;
@@ -17,12 +7,10 @@
   --border: #d9dfe7;
   --border-strong: #c2cbd8;
 
-  /* 文字：正文 / 次级 / 辅助（#182230 正文对比度 > 12:1；辅助 ≥ 4.5:1） */
   --text: #182230;
   --text-2: #526176;
   --text-3: #66738a;
 
-  /* 强调与语义色（亮色下按对白底对比度选取，不只靠色相表达等级） */
   --accent: #2459d3;
   --accent-hover: #1c48b4;
   --accent-soft: #e8eefb;
@@ -35,7 +23,6 @@
   --purple: #6d4fd8;
   --purple-soft: #efebfc;
 
-  /* 形状：容器 10px / 控件 7px（原 12px / 9px，向下收敛） */
   --radius: 10px;
   --radius-sm: 7px;
 
