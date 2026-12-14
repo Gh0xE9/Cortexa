@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import { IconAlert, IconCheck, IconChevron } from './icons.jsx';
 import { t } from '../i18n.js';
 
@@ -24,11 +24,11 @@ const duration = ms => {
   return ms >= 1000 ? `${(ms / 1000).toFixed(1)}s` : `${Math.round(ms)}ms`;
 };
 
-export default function ToolCard({ tool, mode = 'auto', lang = 'auto' }) {
+const ToolCard = memo(function ToolCard({ tool, mode = 'auto', lang = 'auto' }) {
   const state = tool.state === 'running' ? 'running' : tool.ok === false ? 'error' : 'done';
-  const summary = argSummary(tool.args);
+  const summary = useMemo(() => argSummary(tool.args), [tool.args]);
   const ms = duration(tool.ms);
-  const defaultOpen = mode === 'none' ? true : false;
+  const defaultOpen = mode === 'none';
   const [open, setOpen] = useState(defaultOpen);
   const touched = useRef(false);
 
@@ -36,6 +36,9 @@ export default function ToolCard({ tool, mode = 'auto', lang = 'auto' }) {
   useEffect(() => {
     if (!touched.current) setOpen(defaultOpen);
   }, [defaultOpen, mode]);
+
+  const formattedArgs = useMemo(() => (open ? pretty(tool.args) : ''), [open, tool.args]);
+  const formattedPreview = useMemo(() => (open && tool.preview ? pretty(tool.preview) : ''), [open, tool.preview]);
 
   const toggle = () => {
     touched.current = true;
@@ -73,15 +76,17 @@ export default function ToolCard({ tool, mode = 'auto', lang = 'auto' }) {
         <div className="cx-tool-body">
           {tool.shot ? <img className="cx-tool-shot" src={tool.shot} alt={t(lang, 'tool.shotAlt')} /> : null}
           <div className="cx-tool-label">{t(lang, 'tool.args')}</div>
-          <pre className="cx-tool-pre">{pretty(tool.args)}</pre>
-          {tool.preview ? (
+          <pre className="cx-tool-pre">{formattedArgs}</pre>
+          {formattedPreview ? (
             <>
               <div className="cx-tool-label">{t(lang, 'tool.output')}</div>
-              <pre className="cx-tool-pre">{pretty(tool.preview)}</pre>
+              <pre className="cx-tool-pre">{formattedPreview}</pre>
             </>
           ) : null}
         </div>
       ) : null}
     </div>
   );
-}
+});
+
+export default ToolCard;

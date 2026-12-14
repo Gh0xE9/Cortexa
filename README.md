@@ -9,7 +9,7 @@
 在浏览器右侧直接对话，让 AI 真正「看见」并操控你的浏览器：总结网页、提取表格、填写表单、点击交互、管理标签页、抓包查错、截图分析——跨站点通用，无需离开当前页面。
 
 <p>
-  <img src="https://img.shields.io/badge/version-0.0.1-111111?style=flat-square" alt="version">
+  <img src="https://img.shields.io/badge/version-0.0.2-111111?style=flat-square" alt="version">
   <img src="https://img.shields.io/badge/Chrome-%E2%89%A5%20120-111111?style=flat-square" alt="chrome">
   <img src="https://img.shields.io/badge/Manifest-V3-111111?style=flat-square" alt="manifest">
   <img src="https://img.shields.io/badge/License-MIT-111111?style=flat-square" alt="license">
@@ -88,7 +88,7 @@
 > 要求：Chrome / Edge **120 及以上**。普通用户无需安装 Node.js。
 
 ### 方式一：从 Release 下载（推荐）
-1. 前往 [Releases](https://github.com/icecliffs/cortexa/releases) 下载最新的 `cortexa-0.0.1.zip` 并解压。
+1. 前往 [Releases](https://github.com/icecliffs/cortexa/releases) 下载最新的 `cortexa-0.0.2.zip` 并解压。
 2. 打开 `chrome://extensions`（Edge 打开 `edge://extensions`），打开右上角 **开发者模式**。
 3. 点击 **加载已解压的扩展程序**，选中解压出来的 `cortexa/` 目录即可使用。
 
@@ -116,7 +116,7 @@ git clone https://github.com/icecliffs/cortexa.git
 
 ### 3. 可选：统一本地桥接（Claude Code / Codex CLI / Grok / DeepSeek）
 
-在 Cortexa 设置页 → **执行后端** 切到 **本地桥接**，可直接下载 `cortexa-bridge-0.0.1.zip` 或一键复制内置提示词发给你的 Claude Code / Codex / Cursor，由它自动完成安装启动并返回桥地址与 Token；也可手动启动：
+在 Cortexa 设置页 → **执行后端** 切到 **本地桥接**，可直接下载 `cortexa-bridge-0.0.2.zip` 或一键复制内置提示词发给你的 Claude Code / Codex / Cursor，由它自动完成安装启动并返回桥地址与 Token；也可手动启动：
 
 ```bash
 # 启动统一本地桥接（默认监听 http://127.0.0.1:7356，自动探测 claude / codex / XAI_API_KEY / DEEPSEEK_API_KEY）
@@ -135,7 +135,7 @@ npm run bridge
 npm install
 npm run build:ui     # 重新编译 extension/sidepanel/app.bundle.js
 npm test             # 运行全部单元测试
-npm run pack:min     # 构建并生成 release/cortexa-0.0.1.zip 与 release/cortexa-bridge-0.0.1.zip
+npm run pack:min     # 构建并生成 release/cortexa-0.0.2.zip 与 release/cortexa-bridge-0.0.2.zip
 ```
 
 ---

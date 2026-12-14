@@ -9,7 +9,7 @@
 Chat directly beside any webpage and let AI truly see and operate your browser: summarize pages, extract structured tables, fill forms, click interactive elements, manage tabs, inspect network requests and console errors, and analyze screenshots — seamlessly across every tab.
 
 <p>
-  <img src="https://img.shields.io/badge/version-0.0.1-111111?style=flat-square" alt="version">
+  <img src="https://img.shields.io/badge/version-0.0.2-111111?style=flat-square" alt="version">
   <img src="https://img.shields.io/badge/Chrome-%E2%89%A5%20120-111111?style=flat-square" alt="chrome">
   <img src="https://img.shields.io/badge/Manifest-V3-111111?style=flat-square" alt="manifest">
   <img src="https://img.shields.io/badge/License-MIT-111111?style=flat-square" alt="license">
@@ -88,7 +88,7 @@ Switch freely across tabs while keeping one continuous conversation thread. Keep
 > Requires Chrome / Edge **120+**. Regular users do not need Node.js.
 
 ### Option 1: Download from Releases (Recommended)
-1. Download the latest `cortexa-0.0.1.zip` from [Releases](https://github.com/icecliffs/cortexa/releases) and extract it.
+1. Download the latest `cortexa-0.0.2.zip` from [Releases](https://github.com/icecliffs/cortexa/releases) and extract it.
 2. Open `chrome://extensions` (or `edge://extensions`) and enable **Developer mode**.
 3. Click **Load unpacked** and select the extracted `cortexa/` folder.
 
@@ -116,7 +116,7 @@ Click the Cortexa toolbar icon to open the side panel, then click the Settings i
 
 ### 3. Optional: Unified Local Bridge (Claude Code / Codex CLI / Grok / DeepSeek)
 
-In Settings -> **Execution Backend**, switch to **Local Bridge**. You can download `cortexa-bridge-0.0.1.zip` directly or copy the built-in setup prompt into Claude Code / Codex / Cursor so it installs, starts, and outputs your Bridge URL and Token automatically. Or start it manually:
+In Settings -> **Execution Backend**, switch to **Local Bridge**. You can download `cortexa-bridge-0.0.2.zip` directly or copy the built-in setup prompt into Claude Code / Codex / Cursor so it installs, starts, and outputs your Bridge URL and Token automatically. Or start it manually:
 
 ```bash
 # Start the unified local bridge (default http://127.0.0.1:7356; auto-detects claude / codex / XAI_API_KEY / DEEPSEEK_API_KEY)
@@ -135,7 +135,7 @@ Node.js (>= 20) is only required when editing `src/sidepanel/` React source file
 npm install
 npm run build:ui     # Rebuild extension/sidepanel/app.bundle.js
 npm test             # Run all unit tests
-npm run pack:min     # Build release/cortexa-0.0.1.zip and release/cortexa-bridge-0.0.1.zip
+npm run pack:min     # Build release/cortexa-0.0.2.zip and release/cortexa-bridge-0.0.2.zip
 ```
 
 ---

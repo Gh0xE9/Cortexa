@@ -1,27 +1,29 @@
+// Static fallback list of browser tools. The extension normally supplies its own
+// tool list in POST /v1/turn; this list is only used when it does not.
 export const BROWSER_TOOLS = [
   {
     name: 'page_context',
-    description: '获取当前标签页的基本上下文（URL、标题、域名与是否可操作）。',
+    description: 'Get basic context of the active tab (URL, title, domain and whether it can be automated).',
     inputSchema: { type: 'object', properties: {}, additionalProperties: false }
   },
   {
     name: 'page_text',
-    description: '读取当前页面可见文本（已剔除 script/style）。',
+    description: 'Read the visible text of the current page (script/style removed).',
     inputSchema: {
       type: 'object',
-      properties: { maxChars: { type: 'number', description: '最大字符数，默认 4000' } },
+      properties: { maxChars: { type: 'number', description: 'Maximum number of characters, default 4000' } },
       additionalProperties: false
     }
   },
   {
     name: 'dom_query',
-    description: '使用 CSS 选择器查询页面元素，返回数量、文本与属性。',
+    description: 'Query page elements with a CSS selector and return count, text and attributes.',
     inputSchema: {
       type: 'object',
       properties: {
-        selector: { type: 'string', description: 'CSS 选择器' },
-        limit: { type: 'number', description: '最多返回条数，默认 20' },
-        attributes: { type: 'array', items: { type: 'string' }, description: '要读取的属性名' }
+        selector: { type: 'string', description: 'CSS selector' },
+        limit: { type: 'number', description: 'Maximum number of results, default 20' },
+        attributes: { type: 'array', items: { type: 'string' }, description: 'Attribute names to read' }
       },
       required: ['selector'],
       additionalProperties: false
@@ -29,7 +31,7 @@ export const BROWSER_TOOLS = [
   },
   {
     name: 'page_storage',
-    description: '读取页面的 localStorage、sessionStorage 或 Cookie。',
+    description: 'Read localStorage, sessionStorage or cookies of the page.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -42,7 +44,7 @@ export const BROWSER_TOOLS = [
   },
   {
     name: 'browser_tabs',
-    description: '列出、切换、新建、关闭浏览器标签页或断开调试器。',
+    description: 'List, activate, open or close browser tabs, or detach the debugger.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -57,7 +59,7 @@ export const BROWSER_TOOLS = [
   },
   {
     name: 'browser_navigate',
-    description: '控制浏览器导航（goto / back / forward / reload）。',
+    description: 'Control browser navigation (goto / back / forward / reload).',
     inputSchema: {
       type: 'object',
       properties: {
@@ -71,21 +73,21 @@ export const BROWSER_TOOLS = [
   },
   {
     name: 'browser_snapshot',
-    description: '获取页面交互元素结构快照（带 ref 编号，供 click/type/select 使用）。',
+    description: 'Get a snapshot of interactive page elements with ref ids (used by click/type/select).',
     inputSchema: {
       type: 'object',
-      properties: { limit: { type: 'number', description: '最大元素数，默认 80' } },
+      properties: { limit: { type: 'number', description: 'Maximum number of elements, default 80' } },
       additionalProperties: false
     }
   },
   {
     name: 'browser_click',
-    description: '通过 ref 或 CSS 选择器真实点击页面元素。',
+    description: 'Click a page element by ref or CSS selector.',
     inputSchema: {
       type: 'object',
       properties: {
-        ref: { type: 'string', description: 'browser_snapshot 返回的元素 ref' },
-        selector: { type: 'string', description: 'CSS 选择器' },
+        ref: { type: 'string', description: 'Element ref returned by browser_snapshot' },
+        selector: { type: 'string', description: 'CSS selector' },
         button: { type: 'string', enum: ['left', 'right', 'middle'] },
         double: { type: 'boolean' }
       },
@@ -94,7 +96,7 @@ export const BROWSER_TOOLS = [
   },
   {
     name: 'browser_type',
-    description: '向输入框输入文本（支持清空后输入与回车提交）。',
+    description: 'Type text into an input (optionally clear first and press Enter to submit).',
     inputSchema: {
       type: 'object',
       properties: {
@@ -110,7 +112,7 @@ export const BROWSER_TOOLS = [
   },
   {
     name: 'browser_key',
-    description: '发送真实键盘按键（Enter / Escape / Tab / Backspace 等）。',
+    description: 'Send a real keyboard key (Enter / Escape / Tab / Backspace, etc.).',
     inputSchema: {
       type: 'object',
       properties: {
@@ -123,7 +125,7 @@ export const BROWSER_TOOLS = [
   },
   {
     name: 'browser_scroll',
-    description: '滚动页面或将指定元素滚入视野。',
+    description: 'Scroll the page or scroll an element into view.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -137,7 +139,7 @@ export const BROWSER_TOOLS = [
   },
   {
     name: 'browser_hover',
-    description: '将鼠标悬停在指定元素上。',
+    description: 'Hover the mouse over an element.',
     inputSchema: {
       type: 'object',
       properties: { ref: { type: 'string' }, selector: { type: 'string' } },
@@ -146,7 +148,7 @@ export const BROWSER_TOOLS = [
   },
   {
     name: 'browser_select',
-    description: '选择下拉框 <select> 选项。',
+    description: 'Select an option in a <select> element.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -160,7 +162,7 @@ export const BROWSER_TOOLS = [
   },
   {
     name: 'browser_screenshot',
-    description: '截取当前页面截图。',
+    description: 'Take a screenshot of the current page.',
     inputSchema: {
       type: 'object',
       properties: { fullPage: { type: 'boolean' } },
@@ -169,7 +171,7 @@ export const BROWSER_TOOLS = [
   },
   {
     name: 'browser_network',
-    description: '查看当前标签页的网络请求列表或单个响应体。',
+    description: 'List network requests of the active tab or read a single response body.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -183,7 +185,7 @@ export const BROWSER_TOOLS = [
   },
   {
     name: 'browser_console',
-    description: '读取当前标签页的控制台日志与异常。',
+    description: 'Read console logs and exceptions of the active tab.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -195,7 +197,7 @@ export const BROWSER_TOOLS = [
   },
   {
     name: 'browser_wait',
-    description: '等待元素出现、文本出现或固定毫秒数。',
+    description: 'Wait for an element, a piece of text, or a fixed number of milliseconds.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -209,7 +211,7 @@ export const BROWSER_TOOLS = [
   },
   {
     name: 'browser_eval',
-    description: '在页面主世界执行 JavaScript 表达式并返回序列化结果。',
+    description: 'Evaluate a JavaScript expression in the page main world and return the serialized result.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -222,7 +224,7 @@ export const BROWSER_TOOLS = [
   },
   {
     name: 'probe_http',
-    description: '携带浏览器 Cookie 从后台直接发起 HTTP 请求。',
+    description: 'Send an HTTP request from the extension background with the browser cookies.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -236,13 +238,51 @@ export const BROWSER_TOOLS = [
   }
 ];
 
-export function openAiToolSchema() {
-  return BROWSER_TOOLS.map(t => ({
+const TOOL_NAME_RE = /^[A-Za-z0-9_-]{1,64}$/;
+const MAX_TOOLS = 128;
+
+function normalizeSchema(schema) {
+  if (!schema || typeof schema !== 'object' || Array.isArray(schema)) {
+    return { type: 'object', properties: {} };
+  }
+  if (!schema.type) return { type: 'object', ...schema };
+  return schema;
+}
+
+/** Static tools in the {name, description, parameters} shape used by protocol v2. */
+export function staticToolDefinitions() {
+  return BROWSER_TOOLS.map(t => ({ name: t.name, description: t.description, parameters: t.inputSchema }));
+}
+
+/** Validate and normalize a client supplied tool list ({name, description, parameters}). */
+export function sanitizeClientTools(list) {
+  if (!Array.isArray(list)) return [];
+  const out = [];
+  const seen = new Set();
+  for (const item of list) {
+    if (!item || typeof item !== 'object') continue;
+    const name = typeof item.name === 'string' ? item.name.trim() : '';
+    if (!TOOL_NAME_RE.test(name) || seen.has(name)) continue;
+    seen.add(name);
+    out.push({
+      name,
+      description: typeof item.description === 'string' ? item.description.slice(0, 4000) : '',
+      parameters: normalizeSchema(item.parameters || item.inputSchema)
+    });
+    if (out.length >= MAX_TOOLS) break;
+  }
+  return out;
+}
+
+/** OpenAI function-calling schemas; uses the client list when given, else the static list. */
+export function openAiToolSchema(tools = null) {
+  const source = Array.isArray(tools) && tools.length ? tools : staticToolDefinitions();
+  return source.map(t => ({
     type: 'function',
     function: {
       name: t.name,
-      description: t.description,
-      parameters: t.inputSchema
+      description: t.description || '',
+      parameters: normalizeSchema(t.parameters || t.inputSchema)
     }
   }));
 }

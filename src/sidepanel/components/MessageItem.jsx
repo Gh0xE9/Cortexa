@@ -53,7 +53,7 @@ function oneLine(value, max) {
   return text.length > max ? text.slice(0, max) + '…' : text;
 }
 
-const MessageItem = memo(function MessageItem({ message, live, onCopy, onRetry, onEdit, mode = 'auto', lang = 'auto' }) {
+const MessageItem = memo(function MessageItem({ message, live, isLast = false, onCopy, onRetry, onEdit, mode = 'auto', lang = 'auto' }) {
   const text = textOf(message.parts);
   const blocks = useMemo(() => toBlocks(message.parts), [message.parts]);
   const stat = useMemo(() => measure(blocks), [blocks]);
@@ -61,20 +61,23 @@ const MessageItem = memo(function MessageItem({ message, live, onCopy, onRetry, 
   const lastTextIndex = blocks.map(b => b.type).lastIndexOf('text');
   const busy = blocks.some(b => b.type === 'tools' && b.items.some(i => i.state === 'running'));
   const usage = message.usage && message.usage.total_tokens ? message.usage.total_tokens : 0;
-  const autoFold = mode === 'all';
+  const autoFold = !live && mode === 'all';
   const [open, setOpen] = useState(!autoFold);
   const [copied, setCopied] = useState(false);
   const touched = useRef(false);
+  const copyTimer = useRef(null);
 
+  useEffect(() => () => clearTimeout(copyTimer.current), []);
   useEffect(() => { touched.current = false; }, [mode]);
   useEffect(() => {
     if (!touched.current) setOpen(!autoFold);
-  }, [autoFold, message.id, mode]);
+  }, [autoFold, message.id, mode, live]);
 
   const handleCopy = value => {
     onCopy(value);
     setCopied(true);
-    setTimeout(() => setCopied(false), 1500);
+    clearTimeout(copyTimer.current);
+    copyTimer.current = setTimeout(() => setCopied(false), 1500);
   };
 
   if (message.role === 'user') {
@@ -185,7 +188,7 @@ const MessageItem = memo(function MessageItem({ message, live, onCopy, onRetry, 
                 {copied ? <IconCheck /> : <IconCopy />}
               </button>
             ) : null}
-            {message.error ? (
+            {message.error && isLast ? (
               <button type="button" className="cx-mini-btn" onClick={onRetry} title={t(lang, 'msg.retry')}>
                 <IconRefresh />
               </button>
@@ -198,7 +201,7 @@ const MessageItem = memo(function MessageItem({ message, live, onCopy, onRetry, 
             >
               <IconFold />
             </button>
-            {usage ? <span className="cx-usage">{usage} tok</span> : null}
+            {usage ? <span className="cx-usage">{t(lang, 'msg.tokens', { n: usage })}</span> : null}
           </div>
         ) : null}
       </div>

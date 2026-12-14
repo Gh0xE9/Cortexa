@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import { textOf } from '../store.js';
-import { t } from '../i18n.js';
+import { providerLabel, t } from '../i18n.js';
+import { isMac, visibleBridgeProviders } from '../util.js';
 import {
+  IconAlert,
   IconArrowUp,
   IconCaretDown,
   IconClose,
@@ -10,6 +12,47 @@ import {
   IconQueue,
   IconStop
 } from './icons.jsx';
+
+const bridgeCache = new Map();
+const BRIDGE_CACHE_MS = 30000;
+
+function shortArgs(args) {
+  try {
+    const text = JSON.stringify(args || {}, null, 2);
+    return text.length > 600 ? text.slice(0, 600) + '\n…' : text;
+  } catch (_) {
+    return '';
+  }
+}
+
+function ConfirmTray({ confirms, lang, store }) {
+  if (!confirms.length) return null;
+  return (
+    <div className="cx-confirm-stack" role="alertdialog" aria-label={t(lang, 'confirm.title')}>
+      {confirms.map(item => (
+        <div key={item.id} className="cx-confirm">
+          <div className="cx-confirm-head">
+            <span className="cx-confirm-icon"><IconAlert /></span>
+            <span className="cx-confirm-title">{t(lang, 'confirm.title')}</span>
+            <code className="cx-confirm-tool">{item.tool}</code>
+          </div>
+          {item.reason ? <div className="cx-confirm-reason">{item.reason}</div> : null}
+          {item.args && Object.keys(item.args).length ? (
+            <pre className="cx-confirm-args" aria-label={t(lang, 'confirm.args')}>{shortArgs(item.args)}</pre>
+          ) : null}
+          <div className="cx-confirm-actions">
+            <button type="button" className="cx-btn sm" onClick={() => store.respondConfirm(item.id, false)}>
+              {t(lang, 'confirm.deny')}
+            </button>
+            <button type="button" className="cx-btn sm primary" onClick={() => store.respondConfirm(item.id, true)}>
+              {t(lang, 'confirm.allow')}
+            </button>
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}
 
 export default function Composer({ state, store, draft, onDraftConsumed }) {
   const [text, setText] = useState('');
@@ -24,19 +67,19 @@ export default function Composer({ state, store, draft, onDraftConsumed }) {
   const profiles = state.profiles || [];
   const providers = store.providerList();
   const queue = state.queue || [];
+  const confirms = state.confirms || [];
   const hasText = Boolean(text.trim());
+  const mac = isMac();
 
   useEffect(() => {
     if (!draft) return;
     setText(draft.text || '');
     onDraftConsumed && onDraftConsumed();
     requestAnimationFrame(() => {
-      if (inputRef.current) {
-        inputRef.current.focus();
-        inputRef.current.setSelectionRange(
-          inputRef.current.value.length,
-          inputRef.current.value.length
-        );
+      const node = inputRef.current;
+      if (node) {
+        node.focus();
+        node.setSelectionRange(node.value.length, node.value.length);
       }
     });
   }, [draft, onDraftConsumed]);
@@ -45,38 +88,58 @@ export default function Composer({ state, store, draft, onDraftConsumed }) {
     const node = inputRef.current;
     if (!node) return;
     node.style.height = 'auto';
-    node.style.height = Math.min(126, node.scrollHeight) + 'px';
+    node.style.height = Math.min(140, node.scrollHeight) + 'px';
   }, [text]);
 
   useEffect(() => {
     if (!menu) return undefined;
+    let alive = true;
     const onDown = event => {
       if (wrapRef.current && !wrapRef.current.contains(event.target)) setMenu(false);
     };
+    const onKey = event => {
+      if (event.key === 'Escape') {
+        setMenu(false);
+        if (inputRef.current) inputRef.current.focus();
+      }
+    };
     document.addEventListener('mousedown', onDown);
-    if (config.dshUrl) {
-      store.listDshModels({ backend: 'dsh', dshUrl: config.dshUrl }).then(res => {
-        if (res && res.ok && Array.isArray(res.providers)) {
-          setBridgeProviders(res.providers.filter(p => p && p.available !== false));
-        }
-      }).catch(() => {});
+    document.addEventListener('keydown', onKey);
+
+    const url = config.dshUrl;
+    if (url) {
+      const cached = bridgeCache.get(url);
+      if (cached) setBridgeProviders(cached.list);
+      if (!cached || Date.now() - cached.at > BRIDGE_CACHE_MS) {
+        store.listDshModels({ backend: 'dsh', dshUrl: url }).then(res => {
+          const list = res && res.ok ? visibleBridgeProviders(res.providers) : [];
+          bridgeCache.set(url, { list, at: Date.now() });
+          if (alive) setBridgeProviders(list);
+        }).catch(() => {
+          if (alive) setBridgeProviders([]);
+        });
+      }
+    } else {
+      setBridgeProviders([]);
     }
-    return () => document.removeEventListener('mousedown', onDown);
+    return () => {
+      alive = false;
+      document.removeEventListener('mousedown', onDown);
+      document.removeEventListener('keydown', onKey);
+    };
   }, [menu, config.dshUrl, store]);
 
   const submitQueueOrSend = () => {
     const value = text.trim();
     if (!value) return;
-    if (state.streaming) store.enqueue(value);
-    else store.send(value);
-    setText('');
+    const ok = state.streaming ? store.enqueue(value) : store.send(value);
+    if (ok) setText('');
   };
 
   const submitCutIn = () => {
     const value = text.trim();
     if (!value) return;
-    store.cutIn(value, true);
-    setText('');
+    if (store.cutIn(value, true)) setText('');
   };
 
   const recallLastUserPrompt = () => {
@@ -86,33 +149,54 @@ export default function Composer({ state, store, draft, onDraftConsumed }) {
         const last = textOf(list[i].parts).trim();
         if (last) {
           setText(last);
-          return;
+          return true;
         }
       }
     }
+    return false;
   };
 
   const step = state.step;
   const exhausted = state.exhausted && !state.streaming ? state.exhausted : null;
   const activeProfile = profiles.find(p => p.id === state.activeProfileId);
+  const bridgeLabel = (() => {
+    if (!config.dshModel && !config.dshProvider) return t(lang, 'composer.bridgeLabel');
+    const p = bridgeProviders.find(item => item.id === config.dshProvider);
+    const m = p && p.models.find(item => item.id === config.dshModel);
+    return (m && m.name) || config.dshModel || (p && p.name) || config.dshProvider;
+  })();
   const modelLabel = !state.configLoaded
     ? t(lang, 'composer.loading')
     : config.backend === 'dsh'
-      ? (config.dshModel || config.dshProvider || t(lang, 'composer.bridgeLabel'))
+      ? bridgeLabel
       : (activeProfile ? activeProfile.name : (ready ? config.model : t(lang, 'composer.configureModel')));
+  const cutInKbd = t(lang, mac ? 'kbd.cutInMac' : 'kbd.cutIn');
 
   return (
     <div className="cx-foot">
+      <ConfirmTray confirms={confirms} lang={lang} store={store} />
+
       {queue.length ? (
         <div className="cx-queue-tray" aria-label={t(lang, 'composer.queueAria')}>
           <div className="cx-queue-head">
             <span className="cx-queue-title">
-              <span className="cx-dot" data-state="busy" />
-              <span>{t(lang, 'composer.queueTitle', { count: queue.length })}</span>
+              <span className="cx-dot" data-state={state.streaming ? 'busy' : 'idle'} />
+              <span>
+                {state.streaming
+                  ? t(lang, 'composer.queueTitle', { count: queue.length })
+                  : t(lang, 'queue.paused', { count: queue.length })}
+              </span>
             </span>
-            <button type="button" className="cx-link-btn" onClick={() => store.clearQueue()}>
-              {t(lang, 'composer.clear')}
-            </button>
+            <span className="cx-queue-head-actions">
+              {!state.streaming ? (
+                <button type="button" className="cx-link-btn strong" onClick={() => store.drainQueue()}>
+                  {t(lang, 'queue.sendNext')}
+                </button>
+              ) : null}
+              <button type="button" className="cx-link-btn" onClick={() => store.clearQueue()}>
+                {t(lang, 'composer.clear')}
+              </button>
+            </span>
           </div>
           <div className="cx-queue-list">
             {queue.map((item, idx) => (
@@ -133,6 +217,7 @@ export default function Composer({ state, store, draft, onDraftConsumed }) {
                   className="cx-queue-rm"
                   onClick={() => store.removeQueued(item.id)}
                   title={t(lang, 'composer.removeQueued')}
+                  aria-label={t(lang, 'composer.removeQueued')}
                 >
                   <IconClose />
                 </button>
@@ -157,7 +242,7 @@ export default function Composer({ state, store, draft, onDraftConsumed }) {
             </span>
           </span>
         ) : exhausted ? (
-          <span>
+          <span className="cx-status-text">
             {t(lang, 'composer.exhausted', { budget: exhausted.budget })}
             <button type="button" className="cx-link-btn strong" onClick={() => store.continueRun()}>
               {t(lang, 'composer.continue')}
@@ -171,7 +256,7 @@ export default function Composer({ state, store, draft, onDraftConsumed }) {
             <span>{t(lang, 'composer.hint.newline')}</span>
           </span>
         ) : (
-          <span>
+          <span className="cx-status-text">
             {t(lang, 'composer.notConfigured')}
             <button type="button" className="cx-link-btn strong" onClick={() => store.openSettingsTab()}>
               {t(lang, 'composer.goSettings')}
@@ -179,10 +264,10 @@ export default function Composer({ state, store, draft, onDraftConsumed }) {
           </span>
         )}
         {state.streaming ? (
-          <span className="cx-hints">
+          <span className="cx-hints cx-hints-secondary">
             <kbd className="cx-kbd">Enter</kbd>
             <span>{t(lang, 'composer.hint.queue')}</span>
-            <kbd className="cx-kbd">Ctrl+Enter</kbd>
+            <kbd className="cx-kbd">{cutInKbd}</kbd>
             <span>{t(lang, 'composer.hint.cutIn')}</span>
           </span>
         ) : null}
@@ -194,6 +279,7 @@ export default function Composer({ state, store, draft, onDraftConsumed }) {
           className="cx-input"
           rows={1}
           value={text}
+          aria-label={t(lang, 'composer.placeholder.idle')}
           placeholder={
             !ready
               ? t(lang, 'composer.placeholder.unready')
@@ -203,6 +289,7 @@ export default function Composer({ state, store, draft, onDraftConsumed }) {
           }
           onChange={event => setText(event.target.value)}
           onKeyDown={event => {
+            if (event.nativeEvent.isComposing || event.keyCode === 229) return;
             if (event.key === 'Escape') {
               if (menu) {
                 setMenu(false);
@@ -214,11 +301,11 @@ export default function Composer({ state, store, draft, onDraftConsumed }) {
               }
               return;
             }
-            if (event.key === 'ArrowUp' && !text && !event.shiftKey && !event.ctrlKey && !event.metaKey) {
-              recallLastUserPrompt();
+            if (event.key === 'ArrowUp' && !text && !event.shiftKey && !event.ctrlKey && !event.metaKey && !event.altKey) {
+              if (recallLastUserPrompt()) event.preventDefault();
               return;
             }
-            if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
+            if (event.key === 'Enter' && !event.shiftKey) {
               event.preventDefault();
               if (state.streaming && (event.ctrlKey || event.metaKey)) submitCutIn();
               else submitQueueOrSend();
@@ -232,6 +319,8 @@ export default function Composer({ state, store, draft, onDraftConsumed }) {
               className="cx-pill"
               onClick={() => setMenu(v => !v)}
               title={t(lang, 'composer.switchModelTip')}
+              aria-haspopup="menu"
+              aria-expanded={menu}
             >
               <span>{modelLabel}</span>
               <IconCaretDown />
@@ -268,7 +357,7 @@ export default function Composer({ state, store, draft, onDraftConsumed }) {
                         className={`cx-menu-item${config.backend !== 'dsh' && preset.id === config.provider ? ' active' : ''}`}
                         onClick={() => { store.selectProvider(preset.id); setMenu(false); }}
                       >
-                        <b>{preset.label || preset.id}</b>
+                        <b>{providerLabel(lang, preset)}</b>
                         <span>{preset.model || t(lang, 'composer.menu.customApi')}</span>
                       </button>
                     ))}
@@ -281,13 +370,13 @@ export default function Composer({ state, store, draft, onDraftConsumed }) {
                     <button
                       type="button"
                       role="menuitem"
-                      className={`cx-menu-item${config.backend === 'dsh' && !config.dshModel ? ' active' : ''}`}
+                      className={`cx-menu-item${config.backend === 'dsh' && !config.dshProvider && !config.dshModel ? ' active' : ''}`}
                       onClick={() => { store.activateBridge('', ''); setMenu(false); }}
                     >
-                      <b>{t(lang, 'composer.menu.bridgeDefault')}</b>
+                      <b>{t(lang, 'settings.bridge.auto')}</b>
                       <span>{config.dshUrl}</span>
                     </button>
-                    {bridgeProviders.map(p => (p.models || []).slice(0, 4).map(m => {
+                    {bridgeProviders.map(p => p.models.map(m => {
                       const active = config.backend === 'dsh' && config.dshProvider === p.id && config.dshModel === m.id;
                       return (
                         <button
@@ -298,7 +387,7 @@ export default function Composer({ state, store, draft, onDraftConsumed }) {
                           onClick={() => { store.activateBridge(p.id, m.id); setMenu(false); }}
                         >
                           <b>{m.name || m.id}</b>
-                          <span>{p.name || p.id}</span>
+                          <span>{p.name}</span>
                         </button>
                       );
                     }))}
@@ -307,6 +396,7 @@ export default function Composer({ state, store, draft, onDraftConsumed }) {
                 <div className="cx-menu-sep" />
                 <button
                   type="button"
+                  role="menuitem"
                   className="cx-menu-item"
                   onClick={() => { store.openSettingsTab(); setMenu(false); }}
                 >
@@ -323,6 +413,7 @@ export default function Composer({ state, store, draft, onDraftConsumed }) {
             onClick={() => store.toggleContext()}
             disabled={!state.configLoaded}
             title={contextOn ? t(lang, 'composer.context.tipOn') : t(lang, 'composer.context.tipOff')}
+            aria-pressed={contextOn}
           >
             <IconGlobe />
             <span>{contextOn ? (state.host || t(lang, 'composer.context.on')) : t(lang, 'composer.context.off')}</span>
@@ -355,6 +446,7 @@ export default function Composer({ state, store, draft, onDraftConsumed }) {
                 className="cx-send stop-ghost"
                 onClick={() => store.abort()}
                 title={t(lang, 'composer.btn.stopTip')}
+                aria-label={t(lang, 'composer.btn.stopTip')}
               >
                 <IconStop />
               </button>
@@ -366,6 +458,7 @@ export default function Composer({ state, store, draft, onDraftConsumed }) {
               disabled={!state.streaming && !hasText}
               onClick={() => (state.streaming ? store.abort() : submitQueueOrSend())}
               title={state.streaming ? t(lang, 'composer.btn.stopTip') : t(lang, 'composer.btn.sendTip')}
+              aria-label={state.streaming ? t(lang, 'composer.btn.stopTip') : t(lang, 'composer.btn.sendTip')}
             >
               {state.streaming ? <IconStop /> : <IconArrowUp />}
             </button>

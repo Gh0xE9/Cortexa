@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
-import { timeAgo } from './util.js';
+import { prefersReducedMotion, timeAgo } from './util.js';
 import { t } from './i18n.js';
 import Header from './components/Header.jsx';
 import Composer from './components/Composer.jsx';
@@ -108,19 +108,41 @@ export default function App({ store, settingsPage = false }) {
     setDraft(null);
   }, []);
 
+  const handleCopy = useCallback(text => store.copy(text), [store]);
+  const handleRetry = useCallback(() => store.retry(), [store]);
+  const sessionId = state.session ? state.session.id : '';
+
+  useEffect(() => {
+    stick.current = true;
+    setShowJump(false);
+    const node = logRef.current;
+    if (node) node.scrollTop = node.scrollHeight;
+  }, [sessionId]);
+
   useEffect(() => {
     const node = logRef.current;
     if (node && stick.current) {
       node.scrollTop = node.scrollHeight;
       setShowJump(false);
     }
-  }, [state.messages, state.streaming, state.view]);
+  }, [state.messages, state.streaming, state.view, state.confirms]);
+
+  useEffect(() => {
+    const node = logRef.current;
+    if (!node || typeof ResizeObserver !== 'function') return undefined;
+    const observer = new ResizeObserver(() => {
+      if (stick.current) node.scrollTop = node.scrollHeight;
+    });
+    for (const child of Array.from(node.children)) observer.observe(child);
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [state.messages.length, state.view]);
 
   const jumpBottom = () => {
     const node = logRef.current;
     if (!node) return;
     stick.current = true;
-    node.scrollTo({ top: node.scrollHeight, behavior: 'smooth' });
+    node.scrollTo({ top: node.scrollHeight, behavior: prefersReducedMotion() ? 'auto' : 'smooth' });
     setShowJump(false);
   };
 
@@ -138,9 +160,12 @@ export default function App({ store, settingsPage = false }) {
               onScroll={() => {
                 const node = logRef.current;
                 if (!node) return;
-                const nearBottom = node.scrollHeight - node.scrollTop - node.clientHeight < 64;
+                const nearBottom = node.scrollHeight - node.scrollTop - node.clientHeight < 80;
                 stick.current = nearBottom;
-                setShowJump(!nearBottom && state.messages.length > 0);
+                setShowJump(prev => {
+                  const next = !nearBottom && state.messages.length > 0;
+                  return prev === next ? prev : next;
+                });
               }}
             >
               {state.messages.length ? (
@@ -149,10 +174,11 @@ export default function App({ store, settingsPage = false }) {
                     key={message.id}
                     message={message}
                     live={state.streaming && index === state.messages.length - 1}
+                    isLast={index === state.messages.length - 1}
                     mode={state.collapse || 'auto'}
                     lang={lang}
-                    onCopy={text => store.copy(text)}
-                    onRetry={() => store.retry()}
+                    onCopy={handleCopy}
+                    onRetry={handleRetry}
                     onEdit={handleEdit}
                   />
                 ))
@@ -172,7 +198,15 @@ export default function App({ store, settingsPage = false }) {
         </>
       )}
       {state.toast ? (
-        <div className="cx-toast" data-kind={state.toast.kind}>{state.toast.message}</div>
+        <div
+          key={state.toast.id}
+          className="cx-toast"
+          data-kind={state.toast.kind}
+          role={state.toast.kind === 'error' ? 'alert' : 'status'}
+          aria-live={state.toast.kind === 'error' ? 'assertive' : 'polite'}
+        >
+          {state.toast.message}
+        </div>
       ) : null}
     </div>
   );

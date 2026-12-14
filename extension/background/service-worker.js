@@ -1,4 +1,5 @@
 importScripts(
+  '/background/common.js',
   '/background/page-helpers.js',
   '/background/browser.js',
   '/background/agent.js',

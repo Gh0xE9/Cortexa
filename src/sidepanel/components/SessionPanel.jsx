@@ -1,3 +1,4 @@
+import { useEffect } from 'react';
 import { timeAgo } from '../util.js';
 import { t } from '../i18n.js';
 import { IconClose, IconPlus, IconTrash } from './icons.jsx';
@@ -5,10 +6,25 @@ import { IconClose, IconPlus, IconTrash } from './icons.jsx';
 export default function SessionPanel({ state, store }) {
   const items = state.sessions || [];
   const lang = state.lang;
+
+  useEffect(() => {
+    if (!state.drawer) return undefined;
+    const onKey = event => {
+      if (event.key === 'Escape') store.toggleDrawer(false);
+    };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [state.drawer, store]);
+
   return (
-    <div className="cx-drawer-wrap" data-open={state.drawer ? '1' : '0'}>
+    <div
+      className="cx-drawer-wrap"
+      data-open={state.drawer ? '1' : '0'}
+      aria-hidden={!state.drawer}
+      inert={state.drawer ? undefined : ''}
+    >
       <div className="cx-drawer-mask" onClick={() => store.toggleDrawer(false)} />
-      <aside className="cx-drawer">
+      <aside className="cx-drawer" role="dialog" aria-modal="true" aria-label={t(lang, 'drawer.title')}>
         <div className="cx-drawer-head">
           <div className="cx-drawer-title">{t(lang, 'drawer.title')}</div>
           <button type="button" className="cx-icon-btn" onClick={() => store.newSession()} title={t(lang, 'header.newChat')}>
@@ -68,6 +84,7 @@ export default function SessionPanel({ state, store }) {
                 className="cx-sess-del"
                 onClick={() => store.removeSession(item.id)}
                 title={t(lang, 'drawer.deleteTip')}
+                aria-label={t(lang, 'drawer.deleteTip')}
               >
                 <IconTrash />
               </button>

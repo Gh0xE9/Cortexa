@@ -2,6 +2,8 @@
   'use strict';
   if (self.MAPUS_AGENT) return;
 
+  const { L, abortError, raceAbort } = self.CORTEXA_COMMON;
+
   const CONFIG_KEY = 'mapus_agent';
   const LEGACY_CONFIG_KEY = 'nxe_agent';
   const SESSIONS_KEY = 'mapus_agent_sessions';
@@ -53,7 +55,8 @@
     dshUrl: 'http://127.0.0.1:7356',
     dshToken: '',
     dshProvider: '',
-    dshModel: ''
+    dshModel: '',
+    confirmRisky: true
   };
 
   function providers() {
@@ -78,6 +81,7 @@
     config.dshUrl = String(config.dshUrl || '').trim().replace(/\/+$/, '') || DEFAULT_CONFIG.dshUrl;
     config.dshToken = typeof config.dshToken === 'string' ? config.dshToken : '';
     config.systemPrompt = typeof config.systemPrompt === 'string' ? config.systemPrompt : '';
+    config.confirmRisky = config.confirmRisky !== false;
     return config;
   }
 
@@ -124,6 +128,7 @@
     next.streaming = next.streaming !== false;
     next.enabled = next.enabled !== false;
     next.autoContext = next.autoContext !== false;
+    next.confirmRisky = next.confirmRisky !== false;
     next.provider = providers()[next.provider] ? next.provider : 'custom';
     await chrome.storage.local.set({ [CONFIG_KEY]: next });
     return next;
@@ -143,7 +148,7 @@
 
   async function buildContext(tabId) {
     const tab = await resolveTab(tabId);
-    if (!tab) return { error: '没有可用的标签页' };
+    if (!tab) return { error: L('没有可用的标签页', 'No tab available') };
     const url = tab.url || '';
     const context = {
       tabId: tab.id,
@@ -164,12 +169,12 @@
 
   async function currentTab(tabId) {
     const tab = await resolveTab(tabId);
-    if (!tab || tab.id === undefined) throw new Error('没有可用的标签页');
+    if (!tab || tab.id === undefined) throw new Error(L('没有可用的标签页', 'No tab available'));
     return tab;
   }
 
   function browserBlocked() {
-    if (!self.MAPUS_BROWSER) return '浏览器控制模块未就绪，请重新加载扩展';
+    if (!self.MAPUS_BROWSER) return L('浏览器控制模块未就绪，请重新加载扩展', 'Browser control module is not ready; reload the extension');
     return '';
   }
 
@@ -185,8 +190,8 @@
 
   async function pageTab(tabId) {
     const tab = await resolveTab(tabId);
-    if (!tab) return { error: '没有可用的标签页' };
-    if (!inspectable(tab.url)) return { error: '当前页面不支持脚本注入（内部页面）' };
+    if (!tab) return { error: L('没有可用的标签页', 'No tab available') };
+    if (!inspectable(tab.url)) return { error: L('当前页面不支持脚本注入（内部页面）', 'Scripts cannot be injected into this page (browser-internal page)') };
     return { tab };
   }
 
@@ -194,7 +199,7 @@
     const ready = await pageTab(tabId);
     if (ready.error) return ready;
     const func = self.MAPUS_PAGEFN && self.MAPUS_PAGEFN[name];
-    if (typeof func !== 'function') return { error: '页面侧函数未就绪，请重新加载扩展' };
+    if (typeof func !== 'function') return { error: L('页面侧函数未就绪，请重新加载扩展', 'Page helpers are not ready; reload the extension') };
     try {
       const [entry] = await chrome.scripting.executeScript({
         target: { tabId: ready.tab.id },
@@ -202,10 +207,64 @@
         func,
         args: args || []
       });
-      return entry && entry.result !== undefined ? entry.result : { error: '页面没有返回数据' };
+      return entry && entry.result !== undefined ? entry.result : { error: L('页面没有返回数据', 'The page returned no data') };
     } catch (error) {
-      return { error: `页面执行失败：${error.message}` };
+      return { error: L(`页面执行失败：${error.message}`, `Page script failed: ${error.message}`) };
     }
+  }
+
+  function isPrivateHost(hostname) {
+    const host = String(hostname || '').replace(/^\[|\]$/g, '').toLowerCase();
+    if (!host) return false;
+    if (host === 'localhost' || host.endsWith('.localhost') || host === '0.0.0.0' || host === '::' || host === '::1') return true;
+    const v4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host);
+    if (v4) {
+      const a = Number(v4[1]);
+      const b = Number(v4[2]);
+      return a === 10 || a === 127 || a === 0 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 169 && b === 254);
+    }
+    if (host.includes(':')) {
+      if (/^::ffff:/.test(host)) return isPrivateHost(host.slice(7));
+      return /^(fc|fd|fe8|fe9|fea|feb)/.test(host);
+    }
+    return false;
+  }
+
+  function navigationUrl(raw, options) {
+    const text = String(raw || '').trim();
+    if (!text) return '';
+    if (options && options.allowBlank && text === 'about:blank') return text;
+    let candidate = text;
+    const hostPort = /^([\w.-]+|\[[0-9a-f:]+\]):\d+(\/|$)/i.test(text);
+    if (hostPort || !/^[a-z][a-z0-9+.-]*:/i.test(text)) {
+      const host = text.replace(/^\[([^\]]+)\].*$/, '$1').split(/[:/?#]/)[0];
+      candidate = (isPrivateHost(host) ? 'http://' : 'https://') + text.replace(/^\/+/, '');
+    }
+    let parsed;
+    try { parsed = new URL(candidate); } catch (_) { parsed = null; }
+    if (!parsed || (parsed.protocol !== 'http:' && parsed.protocol !== 'https:')) {
+      throw new Error(L(
+        `只允许打开 http(s) 地址，已拒绝：${text.slice(0, 80)}`,
+        `Only http(s) URLs are allowed; rejected: ${text.slice(0, 80)}`
+      ));
+    }
+    return parsed.href;
+  }
+
+  async function resolveProbeUrl(params) {
+    let url = String((params && params.path) || '/');
+    let tabOrigin = '';
+    try {
+      const tab = await resolveTab(params && params.tabId);
+      if (tab && tab.url && inspectable(tab.url)) tabOrigin = new URL(tab.url).origin;
+    } catch (_) { tabOrigin = ''; }
+    if (!/^https?:\/\//i.test(url)) {
+      if (!tabOrigin) {
+        return { error: L('拿不到当前站点源站，请给完整 URL', 'Cannot determine the current site origin; pass a full URL') };
+      }
+      url = tabOrigin + (url.startsWith('/') ? url : '/' + url);
+    }
+    return { url, tabOrigin };
   }
 
   const TOOL_SPECS = [
@@ -311,7 +370,8 @@
       run: params => withBrowser(async () => {
         const action = params.action || 'list';
         if (action === 'open') {
-          return await self.MAPUS_BROWSER.tabs(null, { action, url: params.url, active: params.active !== false });
+          const url = params.url ? navigationUrl(params.url, { allowBlank: true }) : 'about:blank';
+          return await self.MAPUS_BROWSER.tabs(null, { action, url, active: params.active !== false });
         }
         if (action === 'list') {
           const tab = await resolveTab(params.tabId);
@@ -335,8 +395,9 @@
       },
       run: params => withBrowser(async () => {
         const tab = await currentTab(params.tabId);
+        const url = params.url ? navigationUrl(params.url) : '';
         return await self.MAPUS_BROWSER.go(tab.id, {
-          action: params.action, url: params.url, hard: params.hard === true, settleMs: params.settleMs
+          action: params.action, url, hard: params.hard === true, settleMs: params.settleMs
         });
       })
     },
@@ -636,16 +697,18 @@
         },
         additionalProperties: false
       },
-      run: async params => {
-        let url = String(params.path || '/');
-        if (!/^https?:\/\//i.test(url)) {
-          const tab = await currentTab(params.tabId);
-          if (!tab || !tab.url) return { error: '拿不到当前站点源站，请给完整 URL' };
-          const origin = new URL(tab.url).origin;
-          url = origin + (url.startsWith('/') ? url : '/' + url);
-        }
+      run: async (params, ctx) => {
+        const resolved = await resolveProbeUrl(params);
+        if (resolved.error) return { error: resolved.error };
+        const url = resolved.url;
         const method = String(params.method || 'GET').toUpperCase();
         const controller = new AbortController();
+        const outer = ctx && ctx.signal;
+        const onOuterAbort = () => controller.abort();
+        if (outer) {
+          if (outer.aborted) controller.abort();
+          else outer.addEventListener('abort', onOuterAbort, { once: true });
+        }
         const timeout = Math.max(2000, Math.min(60000, Number(params.timeoutMs) || 15000));
         const timer = setTimeout(() => controller.abort(), timeout);
         const started = Date.now();
@@ -676,16 +739,23 @@
             body: text.length > 16000 ? text.slice(0, 16000) + `…[共 ${text.length} 字符]` : text
           };
         } catch (error) {
-          return { error: `${method} ${url} 失败：${error.message}`, ms: Date.now() - started };
+          if (outer && outer.aborted) throw abortError();
+          return { error: L(`${method} ${url} 失败：${error.message}`, `${method} ${url} failed: ${error.message}`), ms: Date.now() - started };
         } finally {
           clearTimeout(timer);
+          if (outer) outer.removeEventListener('abort', onOuterAbort);
         }
       }
     }
   ];
 
-  let activeEmit = () => { };
-  let taskContext = null;
+  const TAB_ID_PARAM = { type: 'number', description: '目标标签页 id（来自 browser_tabs list），省略则使用当前标签页' };
+  for (const spec of TOOL_SPECS) {
+    const schema = spec.parameters;
+    if (!schema || schema.type !== 'object') continue;
+    if (!schema.properties) schema.properties = {};
+    if (!schema.properties.tabId) schema.properties.tabId = { ...TAB_ID_PARAM };
+  }
 
   const TOOL_MAP = new Map(TOOL_SPECS.map(spec => [spec.name, spec]));
 
@@ -704,22 +774,112 @@
     }));
   }
 
-  async function runTool(name, args, tabId) {
+  function toolDefinitions() {
+    return TOOL_SPECS.map(spec => ({
+      name: spec.name,
+      description: spec.description,
+      parameters: JSON.parse(JSON.stringify(spec.parameters))
+    }));
+  }
+
+  async function runTool(name, args, tabId, ctx) {
     const spec = TOOL_MAP.get(name);
-    if (!spec) return { error: `未知工具：${name}` };
-    let params = args && typeof args === 'object' ? { ...args } : {};
+    if (!spec) return { error: L(`未知工具：${name}`, `Unknown tool: ${name}`) };
+    const params = normalizeParams(args, tabId);
+    const signal = ctx && ctx.signal;
+    try {
+      const result = await raceAbort(spec.run(params, { signal }), signal);
+      return result === undefined ? { ok: true } : result;
+    } catch (error) {
+      if (error && error.name === 'AbortError') throw error;
+      return { error: (error && error.message) || String(error) };
+    }
+  }
+
+  function normalizeParams(args, tabId) {
+    const params = args && typeof args === 'object' ? { ...args } : {};
     if (params.tabId !== undefined) {
       const numeric = Number(params.tabId);
       if (Number.isFinite(numeric)) params.tabId = numeric;
       else delete params.tabId;
     }
     if (params.tabId === undefined) params.tabId = tabId;
-    try {
-      const result = await spec.run(params);
-      return result === undefined ? { ok: true } : result;
-    } catch (error) {
-      return { error: error.message || String(error) };
+    return params;
+  }
+
+  async function assessRisk(name, args, tabId) {
+    const params = normalizeParams(args, tabId);
+    switch (name) {
+      case 'browser_eval':
+        return { reason: L('在页面主世界执行任意 JavaScript', 'Run arbitrary JavaScript in the page') };
+      case 'browser_upload': {
+        const files = Array.isArray(params.files) ? params.files.map(String).join(', ').slice(0, 300) : '';
+        return { reason: L(`把本地文件上传到页面：${files}`, `Upload local files to the page: ${files}`) };
+      }
+      case 'browser_tabs':
+        if (params.action === 'close') {
+          return { reason: L(`关闭标签页 ${params.targetTabId}`, `Close tab ${params.targetTabId}`) };
+        }
+        return null;
+      case 'page_storage':
+        if (params.storage === 'cookie' && params.includeValues === true) {
+          return { reason: L('读取 Cookie 的值（可能包含登录凭据）', 'Read cookie values (may include login credentials)') };
+        }
+        return null;
+      case 'probe_http': {
+        const method = String(params.method || 'GET').toUpperCase();
+        const reasons = [];
+        let resolved = null;
+        try { resolved = await resolveProbeUrl(params); } catch (_) { resolved = null; }
+        let target = null;
+        try { target = resolved && resolved.url ? new URL(resolved.url) : null; } catch (_) { target = null; }
+        if (method !== 'GET' && method !== 'HEAD') reasons.push(L(`使用 ${method} 方法`, `uses ${method}`));
+        if (!target) {
+          reasons.push(L('目标地址无法解析', 'target URL could not be resolved'));
+        } else {
+          if (!resolved.tabOrigin || target.origin !== resolved.tabOrigin) reasons.push(L(`跨源访问 ${target.origin}`, `cross-origin request to ${target.origin}`));
+          if (isPrivateHost(target.hostname)) reasons.push(L(`访问本机或内网地址 ${target.hostname}`, `targets a loopback/private host ${target.hostname}`));
+        }
+        if (params.cookies && typeof params.cookies === 'object' && Object.keys(params.cookies).length) {
+          reasons.push(L('写入 Cookie', 'writes cookies'));
+        }
+        if (!reasons.length) return null;
+        const where = target ? `${method} ${target.href.slice(0, 160)}` : method;
+        return { reason: L(`发送 HTTP 请求 ${where}：${reasons.join('；')}`, `HTTP request ${where}: ${reasons.join('; ')}`) };
+      }
+      default:
+        return null;
     }
+  }
+
+  function deniedResult() {
+    return { ok: false, denied: true, error: L('用户拒绝了此操作', 'User denied this action') };
+  }
+
+  // Runs a tool with the risky-action confirmation gate.
+  // ctx: { signal, confirm({ tool, args, reason }) => Promise<boolean>, confirmRisky }
+  async function executeTool(name, args, tabId, ctx) {
+    const options = ctx || {};
+    const signal = options.signal;
+    if (signal && signal.aborted) throw abortError();
+    let confirmRisky = options.confirmRisky;
+    if (confirmRisky === undefined) {
+      try { confirmRisky = (await readConfig()).confirmRisky; } catch (_) { confirmRisky = true; }
+    }
+    if (confirmRisky !== false && TOOL_MAP.has(name)) {
+      const risk = await assessRisk(name, args, tabId);
+      if (risk && risk.reason) {
+        if (typeof options.confirm !== 'function') {
+          return { ok: false, denied: true, error: L('高风险操作需要用户确认，但侧边栏未连接', 'This risky action needs user confirmation, but the side panel is not connected') };
+        }
+        const allow = await raceAbort(options.confirm({ tool: name, args: args && typeof args === 'object' ? args : {}, reason: risk.reason }), signal);
+        if (signal && signal.aborted) throw abortError();
+        if (allow !== true) return deniedResult();
+      }
+    }
+    const result = await runTool(name, args, tabId, { signal });
+    if (signal && signal.aborted) throw abortError();
+    return result;
   }
 
   function systemPrompt(config, context, budget) {
@@ -833,7 +993,7 @@
 
   function endpoint(config) {
     const base = String(config.baseUrl || '').replace(/\/+$/, '');
-    if (!base) throw new Error('尚未配置模型接口地址');
+    if (!base) throw new Error(L('尚未配置模型接口地址', 'Model API base URL is not configured'));
     return `${base}/chat/completions`;
   }
 
@@ -843,11 +1003,12 @@
       const parsed = JSON.parse(text);
       detail = parsed.error && (parsed.error.message || parsed.error.type) ? String(parsed.error.message || parsed.error.type) : '';
     } catch (_) { detail = String(text || '').slice(0, 300); }
-    if (status === 401) return `鉴权失败（401）：API Key 无效或没有该模型权限${detail ? ' · ' + detail : ''}`;
-    if (status === 403) return `无权限（403）${detail ? ' · ' + detail : ''}`;
-    if (status === 404) return `接口不存在（404）：请检查 Base URL 是否包含 /v1${detail ? ' · ' + detail : ''}`;
-    if (status === 429) return `触发限流（429）：请稍后重试${detail ? ' · ' + detail : ''}`;
-    return `模型返回 ${status}${detail ? '：' + detail : ''}`;
+    const tail = detail ? ' · ' + detail : '';
+    if (status === 401) return L(`鉴权失败（401）：API Key 无效或没有该模型权限${tail}`, `Authentication failed (401): invalid API key or no access to this model${tail}`);
+    if (status === 403) return L(`无权限（403）${tail}`, `Forbidden (403)${tail}`);
+    if (status === 404) return L(`接口不存在（404）：请检查 Base URL 是否包含 /v1${tail}`, `Endpoint not found (404): check whether the base URL includes /v1${tail}`);
+    if (status === 429) return L(`触发限流（429）：请稍后重试${tail}`, `Rate limited (429): try again later${tail}`);
+    return L(`模型返回 ${status}${detail ? '：' + detail : ''}`, `Model API returned ${status}${detail ? ': ' + detail : ''}`);
   }
 
   function mergeToolCall(store, delta) {
@@ -878,11 +1039,27 @@
   }
 
   async function requestOnce(config, messages, options) {
+    const opts = options || {};
     const controller = new AbortController();
-    if (options && options.signal) {
-      if (options.signal.aborted) controller.abort();
-      else options.signal.addEventListener('abort', () => controller.abort(), { once: true });
+    const outer = opts.signal;
+    const onOuterAbort = () => controller.abort();
+    if (outer) {
+      if (outer.aborted) controller.abort();
+      else outer.addEventListener('abort', onOuterAbort, { once: true });
     }
+    try {
+      const reply = await performRequest(config, messages, opts, controller.signal);
+      const hasCalls = Array.isArray(reply.toolCalls) && reply.toolCalls.length > 0;
+      if (!reply.content && !reply.reasoning && !hasCalls) {
+        throw new Error(L('模型返回了空响应', 'Model returned an empty response'));
+      }
+      return reply;
+    } finally {
+      if (outer) outer.removeEventListener('abort', onOuterAbort);
+    }
+  }
+
+  async function performRequest(config, messages, options, signal) {
     const body = {
       model: config.model,
       messages,
@@ -904,11 +1081,11 @@
         method: 'POST',
         headers,
         body: JSON.stringify(body),
-        signal: controller.signal
+        signal
       });
     } catch (error) {
       if (error.name === 'AbortError') throw error;
-      throw new Error(`无法连接模型接口（${config.baseUrl}）：${error.message}`);
+      throw new Error(L(`无法连接模型接口（${config.baseUrl}）：${error.message}`, `Cannot reach the model API (${config.baseUrl}): ${error.message}`));
     }
     if (!response.ok) {
       const text = await response.text().catch(() => '');
@@ -923,59 +1100,85 @@
       throw error;
     }
     if (!body.stream) {
-      const data = await response.json();
-      const choice = (data.choices && data.choices[0]) || {};
+      let data;
+      try {
+        data = await response.json();
+      } catch (error) {
+        if (error && error.name === 'AbortError') throw error;
+        throw new Error(L(
+          `模型接口返回的不是合法 JSON（${error.message}）：请检查 Base URL 是否指向 OpenAI 兼容接口`,
+          `The model API did not return valid JSON (${error.message}); check that the base URL points to an OpenAI-compatible endpoint`
+        ));
+      }
+      if (data && data.error && !data.choices) throw new Error(streamErrorMessage(data.error));
+      const choice = (data && data.choices && data.choices[0]) || {};
       const message = choice.message || {};
       return {
         content: message.content || '',
         reasoning: pickReasoning(message),
         toolCalls: message.tool_calls || [],
-        usage: data.usage || null
+        usage: (data && data.usage) || null,
+        finishReason: choice.finish_reason || ''
       };
     }
-    return await readStream(response, options && options.onDelta, options && options.onReasoning);
+    return await readStream(response, options.onDelta, options.onReasoning);
+  }
+
+  function streamErrorMessage(error) {
+    const detail = typeof error === 'string'
+      ? error
+      : (error && (error.message || error.type || error.code)) || JSON.stringify(error);
+    return L(`模型接口返回错误：${detail}`, `Model API error: ${detail}`);
   }
 
   async function readStream(response, onDelta, onReasoning) {
+    if (!response.body) throw new Error(L('模型接口没有返回数据流', 'The model API returned no stream body'));
     const reader = response.body.getReader();
     const decoder = new TextDecoder();
     let buffer = '';
     let content = '';
     let reasoning = '';
     let usage = null;
+    let finishReason = '';
     const toolCalls = [];
+    const handleLine = line => {
+      const trimmed = line.trim();
+      if (!trimmed || !trimmed.startsWith('data:')) return;
+      const payload = trimmed.slice(5).trim();
+      if (!payload || payload === '[DONE]') return;
+      let chunk;
+      try { chunk = JSON.parse(payload); } catch (_) { return; }
+      if (!chunk || typeof chunk !== 'object') return;
+      if (chunk.error) throw new Error(streamErrorMessage(chunk.error));
+      if (chunk.usage) usage = chunk.usage;
+      const choice = (chunk.choices && chunk.choices[0]) || null;
+      if (!choice) return;
+      if (choice.finish_reason) finishReason = String(choice.finish_reason);
+      const delta = choice.delta || {};
+      const think = pickReasoning(delta);
+      if (think) {
+        reasoning += think;
+        if (onReasoning) onReasoning(think);
+      }
+      if (typeof delta.content === 'string' && delta.content) {
+        content += delta.content;
+        if (onDelta) onDelta(delta.content);
+      }
+      if (Array.isArray(delta.tool_calls)) {
+        for (const call of delta.tool_calls) mergeToolCall(toolCalls, call);
+      }
+    };
     for (;;) {
       const { done, value } = await reader.read();
       if (done) break;
       buffer += decoder.decode(value, { stream: true });
       const lines = buffer.split('\n');
       buffer = lines.pop() || '';
-      for (const line of lines) {
-        const trimmed = line.trim();
-        if (!trimmed || !trimmed.startsWith('data:')) continue;
-        const payload = trimmed.slice(5).trim();
-        if (!payload || payload === '[DONE]') continue;
-        let chunk;
-        try { chunk = JSON.parse(payload); } catch (_) { continue; }
-        if (chunk.usage) usage = chunk.usage;
-        const choice = (chunk.choices && chunk.choices[0]) || null;
-        if (!choice) continue;
-        const delta = choice.delta || {};
-        const think = pickReasoning(delta);
-        if (think) {
-          reasoning += think;
-          if (onReasoning) onReasoning(think);
-        }
-        if (typeof delta.content === 'string' && delta.content) {
-          content += delta.content;
-          if (onDelta) onDelta(delta.content);
-        }
-        if (Array.isArray(delta.tool_calls)) {
-          for (const call of delta.tool_calls) mergeToolCall(toolCalls, call);
-        }
-      }
+      for (const line of lines) handleLine(line);
     }
-    return { content, reasoning, toolCalls: toolCalls.filter(Boolean), usage };
+    buffer += decoder.decode();
+    for (const line of buffer.split('\n')) handleLine(line);
+    return { content, reasoning, toolCalls: toolCalls.filter(Boolean), usage, finishReason };
   }
 
 
@@ -998,17 +1201,9 @@
 
   async function converse(options) {
     const config = await readConfig();
-    const profile = options.profile && typeof options.profile === 'object' ? options.profile : null;
-    if (profile) {
-      if (profile.baseUrl) config.baseUrl = String(profile.baseUrl).trim().replace(/\/+$/, '');
-      if (profile.model) config.model = String(profile.model).trim();
-      if (profile.apiKey) config.apiKey = String(profile.apiKey);
-      if (profile.temperature !== undefined) config.temperature = Math.max(0, Math.min(2, Number(profile.temperature) || 0));
-      if (profile.maxTokens !== undefined) config.maxTokens = Math.max(256, Math.min(32000, Number(profile.maxTokens) || 4096));
-    }
-    if (!config.enabled && !profile) throw new Error('智能体已停用，请到设置里开启');
-    if (!config.model) throw new Error('尚未配置模型名称');
-    if (!config.baseUrl) throw new Error('尚未配置模型接口地址');
+    if (!config.enabled) throw new Error(L('智能体已停用，请到设置里开启', 'The agent is disabled; enable it in Settings'));
+    if (!config.model) throw new Error(L('尚未配置模型名称', 'Model name is not configured'));
+    if (!config.baseUrl) throw new Error(L('尚未配置模型接口地址', 'Model API base URL is not configured'));
 
     const tab = await resolveTab(options.tabId);
     const tabId = tab ? tab.id : null;
@@ -1023,9 +1218,12 @@
     for (const item of historyMessages(history)) messages.push(item);
 
     const emit = options.emit || (() => {});
-    activeEmit = emit;
-    taskContext = options.taskContext || null;
     const signal = options.signal;
+    const toolContext = {
+      signal,
+      confirm: options.confirm,
+      confirmRisky: options.confirmRisky !== undefined ? options.confirmRisky : config.confirmRisky
+    };
     let answer = '';
     let usage = null;
     let lastSignature = '';
@@ -1036,7 +1234,7 @@
     let repaired = false;
 
     for (let step = 0; step <= steps; step++) {
-      if (signal && signal.aborted) throw new DOMException('已中止', 'AbortError');
+      if (signal && signal.aborted) throw abortError();
       const allowTools = step < steps;
       messages[0] = { role: 'system', content: systemPrompt(config, context, { used, total: steps }) };
       emit({ type: 'step', index: Math.min(used + 1, steps), total: steps, used });
@@ -1056,7 +1254,7 @@
         if (!error || !error.repairable || repaired) throw error;
         repaired = true;
         repairToolHistory(messages);
-        emit({ type: 'delta', text: '\n\n> 历史里的工具回话被模型接口判定不合法，已自动转成文本重发。\n' });
+        emit({ type: 'delta', text: L('\n\n> 历史里的工具回话被模型接口判定不合法，已自动转成文本重发。\n', '\n\n> The model API rejected the tool-call history; it was converted to plain text and resent.\n') });
         reply = await requestOnce(config, messages, callOptions);
       }
       usage = reply.usage || usage;
@@ -1067,6 +1265,11 @@
         answer += reply.content;
         if (!config.streaming) emit({ type: 'delta', text: reply.content });
       }
+      if (reply.finishReason === 'length' && !calls.length) {
+        const note = L('\n\n> 输出达到最大 Token 数而被截断，可以在设置里调大「最大输出」后重试。\n', '\n\n> The output was cut off at the max token limit; raise "Max tokens" in Settings and retry.\n');
+        answer += note;
+        emit({ type: 'delta', text: note });
+      }
 
       if (!calls.length) {
         if (!allowTools) drained = true;
@@ -1074,7 +1277,7 @@
       }
       if (!allowTools) {
         drained = true;
-        emit({ type: 'delta', text: '\n\n> 步数已用完，收口轮的工具调用被忽略，下面是基于已有证据的结论。\n' });
+        emit({ type: 'delta', text: L('\n\n> 步数已用完，收口轮的工具调用被忽略，下面是基于已有证据的结论。\n', '\n\n> Step budget exhausted; tool calls in the final round were ignored. Conclusion based on the evidence so far:\n') });
         break;
       }
 
@@ -1106,7 +1309,10 @@
       if (repeats >= 5) {
         emit({
           type: 'delta',
-          text: `\n\n> 连续 6 次同工具同参数（${call.function.name}）都被拦下了，这一轮自动停在 ${used} 步。换方向、换参数，或者先给结论再继续。\n`
+          text: L(
+            `\n\n> 连续 6 次同工具同参数（${call.function.name}）都被拦下了，这一轮自动停在 ${used} 步。换方向、换参数，或者先给结论再继续。\n`,
+            `\n\n> The same tool with the same arguments (${call.function.name}) was blocked 6 times in a row; stopped at step ${used}. Try a different approach or arguments, or conclude first.\n`
+          )
         });
         stuck = true;
         break;
@@ -1115,7 +1321,8 @@
         ? { error: `工具参数不是合法 JSON（${parseError}），请重新输出合法的 JSON 对象参数。` }
         : repeats >= 2
           ? { error: '重复调用被拦截：与前两次同工具同参数。换工具、换参数，或直接给结论。' }
-          : await runTool(call.function.name, args, tabId);
+          : await raceAbort(executeTool(call.function.name, args, tabId, toolContext), signal);
+      if (signal && signal.aborted) throw abortError();
       const text = JSON.stringify(result);
       emit({
         type: 'tool_result',
@@ -1148,15 +1355,18 @@
       if (found) base = { ...base, ...found };
     }
     const config = patch ? { ...base, ...patch } : base;
-    if (patch && typeof patch.apiKey === 'string' && patch.apiKey === '') config.apiKey = base.apiKey;
-    if (!config.baseUrl) return { ok: false, error: '请先填写接口地址' };
-    if (!config.model) return { ok: false, error: '请先填写模型名称' };
+    const normalizeUrl = value => String(value || '').trim().replace(/\/+$/, '');
+    const sameBase = !patch || !patch.baseUrl || normalizeUrl(patch.baseUrl) === normalizeUrl(base.baseUrl);
+    const typedKey = patch && typeof patch.apiKey === 'string' ? patch.apiKey.trim() : '';
+    if (patch) config.apiKey = typedKey || (sameBase ? base.apiKey : '');
+    if (!config.baseUrl) return { ok: false, error: L('请先填写接口地址', 'Enter the API base URL first') };
+    if (!config.model) return { ok: false, error: L('请先填写模型名称', 'Enter the model name first') };
     try {
       const reply = await requestOnce({ ...config, streaming: false }, [
-        { role: 'system', content: '你是一个连通性测试助手，只回复“pong”。' },
+        { role: 'system', content: 'You are a connectivity test assistant. Reply only with "pong".' },
         { role: 'user', content: 'ping' }
       ], { stream: false, noTools: true });
-      return { ok: true, model: config.model, sample: String(reply.content || '').slice(0, 80) || '(空响应)' };
+      return { ok: true, model: config.model, sample: String(reply.content || '').slice(0, 80) || L('(空响应)', '(empty response)') };
     } catch (error) {
       return { ok: false, error: error.message };
     }
@@ -1221,8 +1431,8 @@
     const existing = profiles.find(item => item.id === id);
     const baseUrl = String((input && input.baseUrl) || '').trim().replace(/\/+$/, '');
     const model = String((input && input.model) || '').trim();
-    if (!baseUrl) return { ok: false, error: '请填写接口地址 (Base URL)' };
-    if (!model) return { ok: false, error: '请填写模型名称' };
+    if (!baseUrl) return { ok: false, error: L('请填写接口地址 (Base URL)', 'Enter the API base URL') };
+    if (!model) return { ok: false, error: L('请填写模型名称', 'Enter the model name') };
     let apiKey = existing ? (existing.apiKey || '') : '';
     if (input && input.clearKey === true) apiKey = '';
     else if (input && typeof input.apiKey === 'string' && input.apiKey.trim()) apiKey = input.apiKey.trim();
@@ -1263,7 +1473,7 @@
   async function activateProfile(id) {
     const { profiles } = await readProfiles();
     const target = profiles.find(item => item.id === id);
-    if (!target) return { ok: false, error: '未找到该模型配置' };
+    if (!target) return { ok: false, error: L('未找到该模型配置', 'Model profile not found') };
     await chrome.storage.local.set({ [ACTIVE_PROFILE_KEY]: target.id });
     const config = await writeConfig({
       backend: 'builtin',
@@ -1303,23 +1513,25 @@
   async function fetchRemoteModels(patch) {
     const current = await readConfig();
     let apiKey = (patch && typeof patch.apiKey === 'string' && patch.apiKey.trim()) ? patch.apiKey.trim() : '';
+    const normalizeUrl = value => String(value || '').trim().replace(/\/+$/, '');
+    const patchedBase = patch && patch.baseUrl ? normalizeUrl(patch.baseUrl) : '';
     if (!apiKey && patch && patch.profileId) {
       const { profiles } = await readProfiles();
       const found = profiles.find(p => p.id === patch.profileId);
-      if (found && found.apiKey) apiKey = found.apiKey;
+      if (found && found.apiKey && (!patchedBase || patchedBase === normalizeUrl(found.baseUrl))) apiKey = found.apiKey;
     }
-    if (!apiKey && (!patch || !patch.baseUrl || patch.baseUrl === current.baseUrl)) {
+    if (!apiKey && (!patchedBase || patchedBase === normalizeUrl(current.baseUrl))) {
       apiKey = current.apiKey || '';
     }
     const baseUrl = String((patch && patch.baseUrl) || current.baseUrl || '').trim().replace(/\/+$/, '');
-    if (!baseUrl) return { ok: false, error: '请先填写接口地址 (Base URL)' };
+    if (!baseUrl) return { ok: false, error: L('请先填写接口地址 (Base URL)', 'Enter the API base URL first') };
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 8000);
     try {
       const headers = {};
       if (apiKey) headers.Authorization = `Bearer ${apiKey}`;
       const res = await fetch(`${baseUrl}/models`, { headers, signal: controller.signal });
-      if (!res.ok) return { ok: false, error: `HTTP ${res.status}：无法读取 /models` };
+      if (!res.ok) return { ok: false, error: L(`HTTP ${res.status}：无法读取 /models`, `HTTP ${res.status}: cannot read /models`) };
       const json = await res.json();
       const raw = Array.isArray(json && json.data) ? json.data : Array.isArray(json && json.models) ? json.models : [];
       const models = raw
@@ -1327,7 +1539,8 @@
         .filter(Boolean);
       return { ok: true, models: [...new Set(models)].slice(0, 100) };
     } catch (error) {
-      return { ok: false, error: `读取模型列表失败：${error.message}` };
+      const message = error && error.name === 'AbortError' ? L('请求超时', 'request timed out') : error.message;
+      return { ok: false, error: L(`读取模型列表失败：${message}`, `Failed to load the model list: ${message}`) };
     } finally {
       clearTimeout(timer);
     }
@@ -1428,8 +1641,13 @@
     return store;
   }
 
+  const textEncoder = new TextEncoder();
+  function byteSize(value) {
+    return textEncoder.encode(JSON.stringify(value)).length;
+  }
+
   async function saveSession(session) {
-    if (!session || !session.id) return { ok: false, error: '缺少会话标识' };
+    if (!session || !session.id) return { ok: false, error: L('缺少会话标识', 'Missing session id') };
     const store = await readSessionStore();
     const id = String(session.id);
     const prev = store.items[id] || {};
@@ -1449,11 +1667,11 @@
     store.items[id] = next;
     store.order = [id, ...store.order.filter(item => item !== id)];
     trimStore(store);
-    let size = JSON.stringify(store).length;
+    let size = byteSize(store);
     while (size > MAX_STORE_BYTES && store.order.length > 1) {
       const dropped = store.order.pop();
       delete store.items[dropped];
-      size = JSON.stringify(store).length;
+      size = byteSize(store);
     }
     if (!messages.length) {
       delete store.items[id];
@@ -1464,7 +1682,7 @@
     try {
       await chrome.storage.local.set({ [SESSIONS_KEY]: store });
     } catch (error) {
-      return { ok: false, error: '本地保存失败：' + error.message };
+      return { ok: false, error: L('本地保存失败：', 'Failed to save locally: ') + error.message };
     }
     return { ok: true, id, meta: sessionMeta(next), session: next };
   }
@@ -1487,59 +1705,141 @@
     return { ok: true, site, keep: kept.length };
   }
 
-  const running = new Map();
+  let liveRuns = 0;
+  let keepAliveTimer = null;
 
-  async function runConversation({ tabId, messages, sessionId, signal, emit }) {
+  function keepAliveTick() {
+    try {
+      if (chrome.runtime && typeof chrome.runtime.getPlatformInfo === 'function') {
+        const pending = chrome.runtime.getPlatformInfo();
+        if (pending && typeof pending.catch === 'function') pending.catch(() => { });
+      }
+    } catch (_) { }
+  }
+
+  function runStarted() {
+    liveRuns += 1;
+    if (!keepAliveTimer) keepAliveTimer = setInterval(keepAliveTick, 20000);
+  }
+
+  function runEnded() {
+    liveRuns = Math.max(0, liveRuns - 1);
+    if (!liveRuns && keepAliveTimer) {
+      clearInterval(keepAliveTimer);
+      keepAliveTimer = null;
+    }
+  }
+
+  async function runConversation({ tabId, messages, sessionId, signal, emit, confirm }) {
     const config = await readConfig();
     if (config.backend === 'dsh' && self.MAPUS_DSH) {
-      return await self.MAPUS_DSH.run({ tabId, messages, sessionId, emit, signal });
+      return await self.MAPUS_DSH.run({ tabId, messages, sessionId, emit, signal, confirm, confirmRisky: config.confirmRisky });
     }
     if (config.backend === 'dsh' && !self.MAPUS_DSH) {
-      throw new Error('Harness 后端未加载，请重新加载扩展');
+      throw new Error(L('Cortexa Bridge 本地桥接模块未加载，请重新加载扩展', 'The Cortexa Bridge module is not loaded; reload the extension'));
     }
-    return await converse({ tabId, messages, signal, emit });
+    return await converse({ tabId, messages, signal, emit, confirm, confirmRisky: config.confirmRisky });
   }
+
+  let confirmSeq = 0;
 
   chrome.runtime.onConnect.addListener(port => {
     if (!port || port.name !== PORT_NAME) return;
-    let aborter = null;
+    const runs = new Map();
+    const confirms = new Map();
+    let closed = false;
 
     const post = message => {
-      try { port.postMessage(message); } catch (_) {  }
+      if (closed) return;
+      try { port.postMessage(message); } catch (_) { }
     };
+
+    const requestConfirm = (requestId, signal, info) => new Promise((resolve, reject) => {
+      if (closed || (signal && signal.aborted)) {
+        reject(abortError());
+        return;
+      }
+      confirmSeq += 1;
+      const id = `cf_${Date.now().toString(36)}_${confirmSeq}`;
+      const cleanup = () => {
+        confirms.delete(id);
+        if (signal) signal.removeEventListener('abort', onAbort);
+      };
+      const onAbort = () => {
+        cleanup();
+        reject(abortError());
+      };
+      confirms.set(id, {
+        requestId,
+        resolve: allow => { cleanup(); resolve(allow === true); },
+        reject: error => { cleanup(); reject(error); }
+      });
+      if (signal) signal.addEventListener('abort', onAbort, { once: true });
+      post({
+        type: 'confirm',
+        requestId,
+        id,
+        tool: info && info.tool,
+        args: (info && info.args) || {},
+        reason: (info && info.reason) || ''
+      });
+    });
 
     port.onMessage.addListener(async message => {
       if (!message || typeof message !== 'object') return;
       if (message.type === 'ABORT') {
-        if (aborter) aborter.abort();
-        if (self.MAPUS_DSH && self.MAPUS_DSH.cancel) Promise.resolve(self.MAPUS_DSH.cancel()).catch(() => { });
+        if (message.requestId) {
+          const controller = runs.get(message.requestId);
+          if (controller) controller.abort();
+        } else {
+          for (const controller of runs.values()) controller.abort();
+        }
+        return;
+      }
+      if (message.type === 'CONFIRM') {
+        const entry = confirms.get(String(message.id || ''));
+        if (entry && (!message.requestId || entry.requestId === message.requestId)) entry.resolve(message.allow === true);
         return;
       }
       if (message.type !== 'CHAT') return;
-      const requestId = message.requestId || `req_${Date.now()}`;
-      aborter = new AbortController();
-      running.set(requestId, aborter);
+      let requestId = message.requestId || `req_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+      if (runs.has(requestId)) requestId = `${requestId}_${Math.random().toString(36).slice(2, 6)}`;
+      const controller = new AbortController();
+      runs.set(requestId, controller);
+      runStarted();
+      const browser = self.MAPUS_BROWSER;
+      const runToken = browser && typeof browser.beginRun === 'function' ? browser.beginRun() : null;
       post({ type: 'start', requestId });
       try {
+        await self.CORTEXA_COMMON.ready;
         const result = await runConversation({
           tabId: message.tabId,
           messages: message.messages,
           sessionId: message.sessionId,
-          signal: aborter.signal,
-          emit: event => post({ ...event, requestId })
+          signal: controller.signal,
+          emit: event => post({ ...event, requestId }),
+          confirm: info => requestConfirm(requestId, controller.signal, info)
         });
         post({ type: 'done', requestId, answer: result.answer, usage: result.usage, context: result.context, steps: result.steps, budget: result.budget, exhausted: result.exhausted, stuck: result.stuck });
       } catch (error) {
-        if (error && error.name === 'AbortError') post({ type: 'aborted', requestId });
-        else post({ type: 'error', requestId, message: error.message || String(error) });
+        if ((error && error.name === 'AbortError') || controller.signal.aborted) post({ type: 'aborted', requestId });
+        else post({ type: 'error', requestId, message: (error && error.message) || String(error) });
       } finally {
-        running.delete(requestId);
-        aborter = null;
+        for (const entry of [...confirms.values()]) {
+          if (entry.requestId === requestId) entry.reject(abortError());
+        }
+        runs.delete(requestId);
+        runEnded();
+        if (runToken !== null && browser && typeof browser.endRun === 'function') browser.endRun(runToken);
       }
     });
 
     port.onDisconnect.addListener(() => {
-      if (aborter) aborter.abort();
+      closed = true;
+      for (const controller of runs.values()) {
+        try { controller.abort(); } catch (_) { }
+      }
+      for (const entry of [...confirms.values()]) entry.reject(abortError());
     });
   });
 
@@ -1547,6 +1847,7 @@
     if (!message || message.to !== 'agent') return false;
     (async () => {
       try {
+        await self.CORTEXA_COMMON.ready;
         switch (message.type) {
           case 'AGENT_CONFIG_GET': {
             sendResponse({ ok: true, config: publicConfig(await readConfig()) });
@@ -1570,7 +1871,7 @@
           }
           case 'AGENT_DSH_MODELS': {
             if (!self.MAPUS_DSH) {
-              sendResponse({ ok: false, error: 'DSH 后端未加载' });
+              sendResponse({ ok: false, error: L('Cortexa Bridge 本地桥接模块未加载，请重新加载扩展', 'The Cortexa Bridge module is not loaded; reload the extension') });
               return;
             }
             sendResponse(await self.MAPUS_DSH.listModels(message.patch || null));
@@ -1597,16 +1898,6 @@
             sendResponse(await fetchRemoteModels(message.patch || null));
             return;
           }
-          case 'AGENT_CONFIG_SECRET': {
-            const from = (sender && sender.url) || '';
-            if (!/^chrome-extension:/i.test(from)) {
-              sendResponse({ ok: false, error: '仅扩展内部页面可用' });
-              return;
-            }
-            const current = await readConfig();
-            sendResponse({ ok: true, apiKey: typeof current.apiKey === 'string' ? current.apiKey : '' });
-            return;
-          }
           case 'AGENT_CONTEXT': {
             sendResponse({ ok: true, context: await buildContext(message.tabId) });
             return;
@@ -1615,26 +1906,13 @@
             sendResponse({ ok: true, tools: toolList() });
             return;
           }
-          case 'AGENT_CHAT': {
-            try {
-              const result = await converse({
-                tabId: message.tabId,
-                messages: message.messages,
-                emit: () => {}
-              });
-              sendResponse({ ok: true, answer: result.answer, usage: result.usage, steps: result.steps, budget: result.budget, exhausted: result.exhausted, stuck: result.stuck });
-            } catch (error) {
-              sendResponse({ ok: false, error: error.message });
-            }
-            return;
-          }
           case 'AGENT_SESSION_LIST': {
             sendResponse({ ok: true, sessions: await listSessions(message.site || '') });
             return;
           }
           case 'AGENT_SESSION_GET': {
             const session = await loadSession(String(message.id || ''));
-            sendResponse(session ? { ok: true, session } : { ok: false, error: '会话不存在' });
+            sendResponse(session ? { ok: true, session } : { ok: false, error: L('会话不存在', 'Session not found') });
             return;
           }
           case 'AGENT_SESSION_SAVE': {
@@ -1655,7 +1933,7 @@
             return;
           }
           default:
-            sendResponse({ ok: false, error: '未知指令' });
+            sendResponse({ ok: false, error: L('未知指令', 'Unknown command') });
         }
       } catch (error) {
         sendResponse({ ok: false, error: error.message || String(error) });
@@ -1664,25 +1942,18 @@
     return true;
   });
 
-  self.MAPUS_AGENT_MASTER = function (enabled) {
-    if (enabled) return;
-    for (const aborter of running.values()) {
-      try { aborter.abort(); } catch (_) {  }
-    }
-    running.clear();
-    if (self.MAPUS_BROWSER && self.MAPUS_BROWSER.releaseAll) {
-      Promise.resolve(self.MAPUS_BROWSER.releaseAll()).catch(() => {  });
-    }
-  };
-
   self.MAPUS_AGENT = {
     readConfig,
     publicConfig,
     buildContext,
     runTool,
+    executeTool,
+    assessRisk,
     toolList,
+    toolDefinitions,
     converse,
     testConnection,
+    fetchRemoteModels,
     listSessions,
     loadSession,
     saveSession,

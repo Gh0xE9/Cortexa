@@ -2,14 +2,21 @@
   'use strict';
   if (self.MAPUS_BROWSER) return;
 
+  const { L } = self.CORTEXA_COMMON;
+
   const DV = '1.3';
   const NET_MAX = 400;
   const LOG_MAX = 300;
   const REF_MAX = 300;
   const SHOT_MAX = 3;
   const SHOT_KEY = 'mapus_shots';
+  const IDLE_DETACH_MS = 30000;
+  const FULL_PAGE_MAX_HEIGHT = 16384;
 
   const sessions = new Map();
+  // run token -> Set(tabId) touched by that run
+  const runTouches = new Map();
+  let runSeq = 0;
   let listenersReady = false;
 
   const now = () => Date.now();
@@ -33,10 +40,48 @@
       dialogs: [],
       dialogPolicy: { accept: true, promptText: '' },
       refs: new Map(),
-      refSeq: 0,
+      idleTimer: null,
       failing: false,
       lastError: ''
     };
+  }
+
+  function tabInUse(tabId) {
+    for (const touched of runTouches.values()) if (touched.has(tabId)) return true;
+    return false;
+  }
+
+  function touch(tabId) {
+    const state = sessions.get(tabId);
+    if (state && state.idleTimer) {
+      clearTimeout(state.idleTimer);
+      state.idleTimer = null;
+    }
+    for (const touched of runTouches.values()) touched.add(tabId);
+  }
+
+  function beginRun() {
+    runSeq += 1;
+    const token = runSeq;
+    runTouches.set(token, new Set());
+    return token;
+  }
+
+  function endRun(token) {
+    const touched = runTouches.get(token);
+    runTouches.delete(token);
+    if (!touched) return;
+    for (const tabId of touched) {
+      if (tabInUse(tabId)) continue;
+      const state = sessions.get(tabId);
+      if (!state) continue;
+      if (state.idleTimer) clearTimeout(state.idleTimer);
+      state.idleTimer = setTimeout(() => {
+        state.idleTimer = null;
+        if (tabInUse(tabId) || sessions.get(tabId) !== state) return;
+        detach(tabId).catch(() => { });
+      }, IDLE_DETACH_MS);
+    }
   }
 
   function isInternal(url) {
@@ -55,6 +100,11 @@
       const state = sessions.get(source.tabId);
       if (!state) return;
       state.attached = false;
+      state.enabled.clear();
+      if (state.idleTimer) {
+        clearTimeout(state.idleTimer);
+        state.idleTimer = null;
+      }
       if (reason === 'target_closed' || reason === 'canceled_by_user') sessions.delete(source.tabId);
     });
   }
@@ -65,6 +115,7 @@
       if (!id) return;
       const request = params.request || {};
       state.netLastAt = now();
+      const isNew = !state.net.has(id);
       state.net.set(id, {
         id,
         url: clip(request.url || '', 400),
@@ -79,7 +130,7 @@
         ms: 0,
         failed: ''
       });
-      state.netOrder.push(id);
+      if (isNew) state.netOrder.push(id);
       if (state.netOrder.length > NET_MAX) {
         const drop = state.netOrder.shift();
         state.net.delete(drop);
@@ -152,6 +203,9 @@
       };
       state.dialogs.push(dialog);
       if (state.dialogs.length > 30) state.dialogs.shift();
+      // Only auto-handle dialogs while an agent run is actively driving this tab;
+      // otherwise leave them to the user.
+      if (!tabInUse(tabId)) return;
       const policy = state.dialogPolicy || { accept: true };
       chrome.debugger.sendCommand({ tabId }, 'Page.handleJavaScriptDialog', {
         accept: policy.accept !== false,
@@ -161,7 +215,6 @@
     }
     if (method === 'Page.frameNavigated' && params.frame && !params.frame.parentId) {
       state.refs.clear();
-      state.refSeq = 0;
     }
   }
 
@@ -181,8 +234,9 @@
   async function attach(tabId) {
     ensureListeners();
     const id = Number(tabId);
-    if (!Number.isFinite(id)) throw new Error('无效的 tabId');
+    if (!Number.isFinite(id)) throw new Error(L('无效的 tabId', 'Invalid tabId'));
     let state = sessions.get(id);
+    touch(id);
     if (state && state.attached) return state;
     if (!state) {
       state = blank(id);
@@ -193,11 +247,21 @@
       state.external = false;
     } catch (error) {
       const message = String((error && error.message) || '');
-      if (/already attached/i.test(message)) {
-        state.external = true;
-      } else {
+      if (!/already attached/i.test(message)) {
         sessions.delete(id);
-        throw new Error('无法附加调试器：' + message);
+        throw new Error(L('无法附加调试器：', 'Cannot attach the debugger: ') + message);
+      }
+      // Chrome reports "already attached" both when we still own a session (e.g. after a
+      // worker restart) and when DevTools / another extension owns it. Probe to tell apart.
+      try {
+        await chrome.debugger.sendCommand({ tabId: id }, 'Runtime.evaluate', { expression: '1', returnByValue: true });
+        state.external = false;
+      } catch (_) {
+        sessions.delete(id);
+        throw new Error(L(
+          '已有其他调试器（DevTools 或其他扩展）附加在该标签页上，请先关闭它再重试',
+          'Another debugger (DevTools or another extension) is attached to this tab; close it and retry'
+        ));
       }
     }
     state.attached = true;
@@ -276,8 +340,8 @@
 
   async function guardPage(tabId) {
     const url = await tabUrl(tabId);
-    if (!url) throw new Error('标签页不存在或已关闭');
-    if (isInternal(url)) throw new Error('当前页面是浏览器内部页面，调试器无法操作（' + clip(url, 80) + '）');
+    if (!url) throw new Error(L('标签页不存在或已关闭', 'The tab does not exist or was closed'));
+    if (isInternal(url)) throw new Error(L('当前页面是浏览器内部页面，调试器无法操作（', 'This is a browser-internal page the debugger cannot control (') + clip(url, 80) + L('）', ')'));
     return url;
   }
 
@@ -287,12 +351,17 @@
     var MAX = __MAX__;
     var out = [];
     var SEL = 'a[href],button,input,select,textarea,summary,[role="button"],[role="link"],[role="tab"],[role="checkbox"],[role="menuitem"],[role="switch"],[onclick],[contenteditable="true"],label[for]';
-    function esc(v){ return String(v).replace(/\\\\/g,'\\\\\\\\').replace(/"/g,'\\\\"'); }
+    var ATTR = 'data-cortexa-ref';
+    var seq = 0;
+    function uniqueId(el){
+      try { return el.id && el.ownerDocument.querySelectorAll('#'+CSS.escape(el.id)).length === 1; } catch (e) { return false; }
+    }
     function pathOf(el){
       try {
-        if (el.id && el.ownerDocument.querySelectorAll('#'+CSS.escape(el.id)).length === 1) return '#'+CSS.escape(el.id);
-        var parts = [], node = el, depth = 0;
-        while (node && node.nodeType === 1 && depth < 6) {
+        if (uniqueId(el)) return '#'+CSS.escape(el.id);
+        var parts = [], node = el;
+        while (node && node.nodeType === 1) {
+          if (node !== el && uniqueId(node)) { parts.unshift('#'+CSS.escape(node.id)); break; }
           var tag = node.tagName.toLowerCase();
           var parent = node.parentElement;
           if (parent) {
@@ -300,12 +369,18 @@
             if (same.length > 1) tag += ':nth-of-type(' + (same.indexOf(node)+1) + ')';
           }
           parts.unshift(tag);
-          node = parent; depth++;
+          node = parent;
         }
         return parts.join(' > ');
       } catch (e) { return ''; }
     }
-    function collect(doc, frameTag){
+    function clearTags(doc){
+      try {
+        var old = doc.querySelectorAll('[' + ATTR + ']');
+        for (var i = 0; i < old.length; i++) old[i].removeAttribute(ATTR);
+      } catch (e) { }
+    }
+    function collect(doc, frameTag, frameIndex){
       var nodes;
       try { nodes = doc.querySelectorAll(SEL); } catch (e) { return; }
       for (var i = 0; i < nodes.length && out.length < MAX; i++) {
@@ -315,7 +390,11 @@
         try { style = doc.defaultView.getComputedStyle(el); } catch (e) { style = null; }
         var visible = rect.width > 0 && rect.height > 0 && (!style || (style.visibility !== 'hidden' && style.display !== 'none'));
         var text = (el.innerText || el.textContent || '').replace(/\\s+/g, ' ').trim();
+        seq += 1;
+        var ref = 'e' + seq;
+        try { el.setAttribute(ATTR, ref); } catch (e) { }
         out.push({
+          ref: ref,
           tag: el.tagName.toLowerCase(),
           type: el.getAttribute('type') || '',
           id: el.id || '',
@@ -330,19 +409,24 @@
           checked: el.checked === true,
           visible: visible,
           frame: frameTag || '',
+          frameIndex: frameIndex,
           x: Math.round(rect.left + rect.width / 2),
           y: Math.round(rect.top + rect.height / 2),
           selector: pathOf(el)
         });
       }
     }
-    collect(document, '');
     var frames = Array.prototype.slice.call(document.querySelectorAll('iframe,frame'));
+    clearTags(document);
+    for (var c = 0; c < frames.length; c++) {
+      try { if (frames[c].contentDocument) clearTags(frames[c].contentDocument); } catch (e) { }
+    }
+    collect(document, '', -1);
     for (var f = 0; f < frames.length && out.length < MAX; f++) {
       var tag = 'iframe[' + f + ']';
       try {
         var sub = frames[f].contentDocument;
-        if (sub) collect(sub, tag);
+        if (sub) collect(sub, tag, f);
       } catch (e) { }
     }
     return { items: out, frames: frames.length, title: document.title, url: location.href, scrolled: window.scrollY, height: document.documentElement.scrollHeight };
@@ -350,16 +434,16 @@
 
   async function snapshot(tabId, limit) {
     await guardPage(tabId);
-    const max = Math.max(1, Math.min(300, Number(limit) || 120));
+    const max = Math.max(1, Math.min(REF_MAX, Number(limit) || 120));
     const data = await evaluate(tabId, SNAPSHOT_SOURCE.replace('__MAX__', String(max)), { timeout: 8000 });
     const state = await attach(Number(tabId));
     state.refs.clear();
-    state.refSeq = 0;
     const items = (data && data.items) || [];
     const out = items.map(item => {
-      state.refSeq += 1;
-      const ref = 'e' + state.refSeq;
-      if (state.refs.size < REF_MAX) state.refs.set(ref, { selector: item.selector, frame: item.frame });
+      const ref = item.ref;
+      if (state.refs.size < REF_MAX) {
+        state.refs.set(ref, { selector: item.selector, frame: Number.isInteger(item.frameIndex) ? item.frameIndex : -1 });
+      }
       return {
         ref,
         tag: item.tag,
@@ -392,45 +476,101 @@
     };
   }
 
-  async function locate(tabId, target) {
+  // Builds a page-side expression that resolves the target element.
+  // Evaluates to null, { error }, or { el, frame } where frame is the hosting <iframe> (or null).
+  function finderSource(target) {
+    if (target.ref) {
+      const query = JSON.stringify(`[data-cortexa-ref="${target.ref}"]`);
+      const preferred = Number.isInteger(target.frame) && target.frame >= 0 ? target.frame : -1;
+      return `(function(){
+        var q = ${query};
+        if (${preferred} < 0) { var top = document.querySelector(q); if (top) return { el: top, frame: null }; }
+        var frames = document.querySelectorAll('iframe,frame');
+        var order = ${preferred} >= 0 ? [${preferred}] : [];
+        for (var i = 0; i < frames.length; i++) if (i !== ${preferred}) order.push(i);
+        for (var k = 0; k < order.length; k++) {
+          var fr = frames[order[k]];
+          if (!fr) continue;
+          try {
+            var d = fr.contentDocument;
+            var hit = d && d.querySelector(q);
+            if (hit) return { el: hit, frame: fr };
+          } catch (e) { }
+        }
+        var fallback = document.querySelector(q);
+        return fallback ? { el: fallback, frame: null } : null;
+      })()`;
+    }
+    return `(function(){
+      var el = null;
+      try { el = document.querySelector(${JSON.stringify(target.selector)}); } catch (e) { return { error: 'selector: ' + e.message }; }
+      return el ? { el: el, frame: null } : null;
+    })()`;
+  }
+
+  async function resolveTarget(tabId, target) {
     const raw = String(target || '').trim();
-    if (!raw) throw new Error('必须给 selector 或 ref');
-    let selector = raw;
+    if (!raw) throw new Error(L('必须给 selector 或 ref', 'A selector or ref is required'));
     if (/^e\d+$/.test(raw)) {
       const state = await attach(Number(tabId));
       const saved = state.refs.get(raw);
-      if (!saved) throw new Error('ref 已失效（页面可能已变化），请重新调用 browser_snapshot');
-      selector = saved.selector;
+      if (!saved) {
+        throw new Error(L('ref 已失效（页面可能已变化），请重新调用 browser_snapshot', 'The ref has expired (the page may have changed); call browser_snapshot again'));
+      }
+      return { ref: raw, frame: saved.frame, selector: saved.selector || raw, label: saved.selector || raw };
     }
+    return { ref: '', frame: -1, selector: raw, label: raw };
+  }
+
+  async function locate(tabId, target) {
+    const resolved = await resolveTarget(tabId, target);
+    const finder = finderSource(resolved);
     const expression = `(function(){
-      var sel = ${JSON.stringify(selector)};
-      var el = null;
-      try { el = document.querySelector(sel); } catch (e) { return { error: '选择器语法错误：' + e.message }; }
-      if (!el) return { error: 'not_found' };
-      try { el.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' }); } catch (e) { el.scrollIntoView(); }
+      var hit = ${finder};
+      if (!hit) return { error: 'not_found' };
+      if (hit.error) return { error: hit.error };
+      var el = hit.el;
+      try { el.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' }); } catch (e) { try { el.scrollIntoView(); } catch (_) { } }
+      var ox = 0, oy = 0;
+      if (hit.frame) {
+        try { hit.frame.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' }); } catch (e) { }
+        var fr = hit.frame.getBoundingClientRect();
+        var fs = null;
+        try { fs = getComputedStyle(hit.frame); } catch (e) { fs = null; }
+        ox = fr.left + (hit.frame.clientLeft || 0) + (fs ? parseFloat(fs.paddingLeft) || 0 : 0);
+        oy = fr.top + (hit.frame.clientTop || 0) + (fs ? parseFloat(fs.paddingTop) || 0 : 0);
+      }
       var rect = el.getBoundingClientRect();
       return {
-        x: rect.left + rect.width / 2,
-        y: rect.top + rect.height / 2,
+        x: ox + rect.left + rect.width / 2,
+        y: oy + rect.top + rect.height / 2,
         width: rect.width,
         height: rect.height,
         tag: el.tagName.toLowerCase(),
+        inputType: el.tagName === 'INPUT' ? String(el.type || '').toLowerCase() : '',
+        editable: el.isContentEditable === true,
+        inFrame: !!hit.frame,
         text: (el.innerText || el.textContent || '').replace(/\\s+/g, ' ').trim().slice(0, 60),
         disabled: el.disabled === true
       };
     })()`;
     const found = await evaluate(tabId, expression, { timeout: 8000 });
-    if (!found || found.error === 'not_found') throw new Error('找不到元素：' + selector);
-    if (found.error) throw new Error(found.error);
-    if (found.width <= 0 || found.height <= 0) throw new Error('元素不可见（尺寸为 0）：' + selector);
-    return { ...found, selector };
+    const label = resolved.label;
+    if (!found || found.error === 'not_found') {
+      throw new Error(resolved.ref
+        ? L(`找不到元素 ${resolved.ref}（页面可能已变化），请重新调用 browser_snapshot`, `Element ${resolved.ref} not found (the page may have changed); call browser_snapshot again`)
+        : L('找不到元素：', 'Element not found: ') + label);
+    }
+    if (found.error) throw new Error(L('选择器语法错误：', 'Invalid selector: ') + found.error);
+    if (found.width <= 0 || found.height <= 0) throw new Error(L('元素不可见（尺寸为 0）：', 'Element is not visible (zero size): ') + label);
+    return { ...found, selector: label, finder };
   }
 
   async function click(tabId, target, options) {
     await guardPage(tabId);
     const opts = options || {};
     const box = await locate(tabId, target);
-    if (box.disabled) throw new Error('元素处于 disabled 状态，点击不会生效：' + box.selector);
+    if (box.disabled) throw new Error(L('元素处于 disabled 状态，点击不会生效：', 'Element is disabled; clicking has no effect: ') + box.selector);
     await send(tabId, 'Input.dispatchMouseEvent', { type: 'mouseMoved', x: box.x, y: box.y, button: 'none', buttons: 0 });
     await sleep(20);
     await send(tabId, 'Input.dispatchMouseEvent', {
@@ -458,50 +598,123 @@
     ArrowDown: { code: 'ArrowDown', keyCode: 40 },
     ArrowLeft: { code: 'ArrowLeft', keyCode: 37 },
     ArrowRight: { code: 'ArrowRight', keyCode: 39 },
-    Space: { code: 'Space', keyCode: 32, text: ' ' },
+    Space: { code: 'Space', keyCode: 32, text: ' ', key: ' ' },
     Home: { code: 'Home', keyCode: 36 },
     End: { code: 'End', keyCode: 35 },
     PageUp: { code: 'PageUp', keyCode: 33 },
-    PageDown: { code: 'PageDown', keyCode: 34 }
+    PageDown: { code: 'PageDown', keyCode: 34 },
+    Insert: { code: 'Insert', keyCode: 45 }
   };
 
+  const KEY_ALIASES = {
+    Esc: 'Escape', Return: 'Enter', Del: 'Delete', Up: 'ArrowUp', Down: 'ArrowDown',
+    Left: 'ArrowLeft', Right: 'ArrowRight', ' ': 'Space', Spacebar: 'Space', Ins: 'Insert'
+  };
+
+  const PUNCT_CODES = {
+    '-': ['Minus', 189], '_': ['Minus', 189], '=': ['Equal', 187], '+': ['Equal', 187],
+    '[': ['BracketLeft', 219], '{': ['BracketLeft', 219], ']': ['BracketRight', 221], '}': ['BracketRight', 221],
+    '\\': ['Backslash', 220], '|': ['Backslash', 220], ';': ['Semicolon', 186], ':': ['Semicolon', 186],
+    "'": ['Quote', 222], '"': ['Quote', 222], ',': ['Comma', 188], '<': ['Comma', 188],
+    '.': ['Period', 190], '>': ['Period', 190], '/': ['Slash', 191], '?': ['Slash', 191],
+    '`': ['Backquote', 192], '~': ['Backquote', 192]
+  };
+
+  const SHIFTED_DIGITS = { '!': 1, '@': 2, '#': 3, '$': 4, '%': 5, '^': 6, '&': 7, '*': 8, '(': 9, ')': 0 };
+
+  function canonicalKey(raw) {
+    if (raw.length === 1) return KEY_ALIASES[raw] || raw;
+    const lower = raw.toLowerCase();
+    for (const name of Object.keys(KEY_CODES)) if (name.toLowerCase() === lower) return name;
+    for (const alias of Object.keys(KEY_ALIASES)) if (alias.toLowerCase() === lower) return KEY_ALIASES[alias];
+    return raw;
+  }
+
+  function keySpec(rawKey) {
+    const name = canonicalKey(String(rawKey));
+    if (KEY_CODES[name]) {
+      const spec = KEY_CODES[name];
+      return { key: spec.key || name, code: spec.code, keyCode: spec.keyCode, text: spec.text || '', printable: false };
+    }
+    const fn = /^f([1-9]|1[0-2])$/i.exec(name);
+    if (fn) {
+      const index = Number(fn[1]);
+      return { key: 'F' + index, code: 'F' + index, keyCode: 111 + index, text: '', printable: false };
+    }
+    if (name.length === 1) {
+      if (/[a-z]/i.test(name)) return { key: name, code: 'Key' + name.toUpperCase(), keyCode: name.toUpperCase().charCodeAt(0), text: name, printable: true };
+      if (/[0-9]/.test(name)) return { key: name, code: 'Digit' + name, keyCode: 48 + Number(name), text: name, printable: true };
+      if (SHIFTED_DIGITS[name] !== undefined) {
+        const digit = SHIFTED_DIGITS[name];
+        return { key: name, code: 'Digit' + digit, keyCode: 48 + digit, text: name, printable: true };
+      }
+      if (PUNCT_CODES[name]) return { key: name, code: PUNCT_CODES[name][0], keyCode: PUNCT_CODES[name][1], text: name, printable: true };
+      return { key: name, code: '', keyCode: 0, text: name, printable: true };
+    }
+    return { key: name, code: name, keyCode: 0, text: '', printable: false };
+  }
+
   async function pressKey(tabId, key, modifiers) {
-    const spec = KEY_CODES[key] || { code: 'Key' + String(key).toUpperCase(), keyCode: 0 };
+    const spec = keySpec(key);
     const mask = (modifiers || []).reduce((sum, name) => sum | (MODIFIERS[String(name).toLowerCase()] || 0), 0);
-    const printable = !KEY_CODES[key] && String(key).length === 1;
+    // With Ctrl/Alt/Meta held, a key is a shortcut, not text input: never emit a char event.
+    const shortcut = (mask & (1 | 2 | 4)) !== 0;
     const base = {
-      key: printable ? String(key) : key,
+      key: spec.key,
       code: spec.code,
-      windowsVirtualKeyCode: printable ? String(key).toUpperCase().charCodeAt(0) : spec.keyCode,
-      nativeVirtualKeyCode: printable ? String(key).toUpperCase().charCodeAt(0) : spec.keyCode,
+      windowsVirtualKeyCode: spec.keyCode,
+      nativeVirtualKeyCode: spec.keyCode,
       modifiers: mask
     };
-    await send(tabId, 'Input.dispatchKeyEvent', { type: 'rawKeyDown', ...base, ...(spec.text && !printable ? { text: spec.text } : {}) });
-    if (printable) {
-      await send(tabId, 'Input.dispatchKeyEvent', { type: 'char', ...base, text: String(key) });
-    } else if (spec.text && !mask) {
+    await send(tabId, 'Input.dispatchKeyEvent', { type: 'rawKeyDown', ...base, ...(spec.text && !spec.printable && !shortcut ? { text: spec.text } : {}) });
+    if (spec.text && !shortcut) {
       await send(tabId, 'Input.dispatchKeyEvent', { type: 'char', ...base, text: spec.text });
     }
     await send(tabId, 'Input.dispatchKeyEvent', { type: 'keyUp', ...base });
   }
 
+  const CLEAR_SOURCE = `
+        var el = hit.el; var doc = el.ownerDocument; var win = doc.defaultView || window;
+        var tag = el.tagName;
+        if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') {
+          var ctor = tag === 'INPUT' ? win.HTMLInputElement : (tag === 'TEXTAREA' ? win.HTMLTextAreaElement : win.HTMLSelectElement);
+          var desc = ctor ? Object.getOwnPropertyDescriptor(ctor.prototype, 'value') : null;
+          if (desc && desc.set) desc.set.call(el, ''); else el.value = '';
+          el.dispatchEvent(new win.Event('input', { bubbles: true }));
+          el.dispatchEvent(new win.Event('change', { bubbles: true }));
+          return true;
+        }
+        if (el.isContentEditable) {
+          try { el.focus(); } catch (e) { }
+          var removed = false;
+          try {
+            var range = doc.createRange();
+            range.selectNodeContents(el);
+            var sel = win.getSelection();
+            sel.removeAllRanges();
+            sel.addRange(range);
+            removed = doc.execCommand('delete', false);
+          } catch (e) { removed = false; }
+          if (!removed) {
+            el.textContent = '';
+            el.dispatchEvent(new win.Event('input', { bubbles: true }));
+          }
+          return true;
+        }
+        return false;`;
+
   async function type(tabId, params) {
     await guardPage(tabId);
     const target = params.selector || params.ref;
-    if (!target) throw new Error('必须给 selector 或 ref');
+    if (!target) throw new Error(L('必须给 selector 或 ref', 'A selector or ref is required'));
     const box = await locate(tabId, target);
-    if (box.disabled) throw new Error('元素处于 disabled 状态');
+    if (box.disabled) throw new Error(L('元素处于 disabled 状态', 'Element is disabled'));
     await click(tabId, target, { waitForNavigation: false, settleMs: 60 });
     if (params.clear === true) {
       await evaluate(tabId, `(function(){
-        var el = document.querySelector(${JSON.stringify(box.selector)});
-        if (!el) return false;
-        var proto = el instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
-        var setter = Object.getOwnPropertyDescriptor(proto, 'value');
-        if (setter && setter.set) setter.set.call(el, ''); else el.value = '';
-        el.dispatchEvent(new Event('input', { bubbles: true }));
-        el.dispatchEvent(new Event('change', { bubbles: true }));
-        return true;
+        var hit = ${box.finder};
+        if (!hit || !hit.el) return false;
+        ${CLEAR_SOURCE}
       })()`, { timeout: 5000 });
     }
     const text = String(params.text === undefined || params.text === null ? '' : params.text);
@@ -511,8 +724,12 @@
     if (params.submit === true) await pressKey(tabId, 'Enter', []);
     await sleep(params.settleMs === undefined ? 150 : Number(params.settleMs));
     const value = await evaluate(tabId, `(function(){
-      var el = document.querySelector(${JSON.stringify(box.selector)});
-      return el && typeof el.value === 'string' ? el.value.slice(0, 200) : null;
+      var hit = ${box.finder};
+      if (!hit || !hit.el) return null;
+      var el = hit.el;
+      if (typeof el.value === 'string') return el.value.slice(0, 200);
+      if (el.isContentEditable) return String(el.innerText || el.textContent || '').slice(0, 200);
+      return null;
     })()`, { timeout: 5000 }).catch(() => null);
     return { ok: true, target: box.selector, typed: clip(text, 200), value };
   }
@@ -571,24 +788,26 @@
 
   async function selectOption(tabId, params) {
     await guardPage(tabId);
-    if (!params.selector && !params.ref) throw new Error('必须给 selector 或 ref');
+    if (!params.selector && !params.ref) throw new Error(L('必须给 selector 或 ref', 'A selector or ref is required'));
     const selector = params.ref || params.selector;
     const box = await locate(tabId, selector);
     const wanted = String(params.value === undefined ? '' : params.value);
     const result = await evaluate(tabId, `(function(){
-      var el = document.querySelector(${JSON.stringify(box.selector)});
-      if (!el || el.tagName !== 'SELECT') return { error: '目标不是 select 元素' };
+      var hit = ${box.finder};
+      var el = hit && hit.el;
+      if (!el || el.tagName !== 'SELECT') return { error: 'not a <select> element' };
+      var win = el.ownerDocument.defaultView || window;
       var options = Array.prototype.slice.call(el.options).map(function(o){ return { value: o.value, text: (o.textContent||'').trim() }; });
-      var hit = null;
+      var hit2 = null;
       for (var i = 0; i < options.length; i++) {
-        if (options[i].value === ${JSON.stringify(wanted)} || options[i].text === ${JSON.stringify(wanted)}) { hit = options[i].value; break; }
+        if (options[i].value === ${JSON.stringify(wanted)} || options[i].text === ${JSON.stringify(wanted)}) { hit2 = options[i].value; break; }
       }
-      if (hit === null) return { error: '找不到匹配选项', options: options.slice(0, 40) };
-      var setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value');
-      if (setter && setter.set) setter.set.call(el, hit); else el.value = hit;
-      el.dispatchEvent(new Event('input', { bubbles: true }));
-      el.dispatchEvent(new Event('change', { bubbles: true }));
-      return { selected: hit, options: options.length };
+      if (hit2 === null) return { error: 'no matching option', options: options.slice(0, 40) };
+      var setter = Object.getOwnPropertyDescriptor(win.HTMLSelectElement.prototype, 'value');
+      if (setter && setter.set) setter.set.call(el, hit2); else el.value = hit2;
+      el.dispatchEvent(new win.Event('input', { bubbles: true }));
+      el.dispatchEvent(new win.Event('change', { bubbles: true }));
+      return { selected: hit2, options: options.length };
     })()`, { timeout: 5000 });
     if (result && result.error) return { error: result.error, options: result.options };
     return { ok: true, target: box.selector, ...result };
@@ -597,14 +816,24 @@
   async function upload(tabId, params) {
     await guardPage(tabId);
     const files = Array.isArray(params.files) ? params.files.map(String).filter(Boolean) : [];
-    if (!files.length) throw new Error('files 不能为空');
+    if (!files.length) throw new Error(L('files 不能为空', 'files must not be empty'));
     const selector = params.ref || params.selector;
-    if (!selector) throw new Error('必须给 selector 或 ref');
+    if (!selector) throw new Error(L('必须给 selector 或 ref', 'A selector or ref is required'));
     const box = await locate(tabId, selector);
-    const doc = await send(tabId, 'DOM.getDocument', { depth: 1 });
-    const found = await send(tabId, 'DOM.querySelector', { nodeId: doc.root.nodeId, selector: box.selector });
-    if (!found || !found.nodeId) throw new Error('无法定位文件输入框');
-    await send(tabId, 'DOM.setFileInputFiles', { nodeId: found.nodeId, files });
+    if (box.tag !== 'input' || box.inputType !== 'file') {
+      throw new Error(L('目标不是文件输入框：', 'Target is not a file input: ') + box.selector);
+    }
+    const handle = await send(tabId, 'Runtime.evaluate', {
+      expression: `(function(){ var hit = ${box.finder}; return hit && hit.el ? hit.el : null; })()`,
+      returnByValue: false
+    });
+    const objectId = handle && handle.result && handle.result.objectId;
+    if (!objectId) throw new Error(L('无法定位文件输入框', 'Cannot locate the file input'));
+    try {
+      await send(tabId, 'DOM.setFileInputFiles', { objectId, files });
+    } finally {
+      send(tabId, 'Runtime.releaseObject', { objectId }).catch(() => { });
+    }
     await sleep(200);
     return { ok: true, target: box.selector, files };
   }
@@ -628,7 +857,7 @@
       ok: true,
       policy: state.dialogPolicy,
       opened: state.dialogs.slice(-10),
-      note: '默认自动接受弹窗（记录在案）。要改成自动取消，把 policy 设为 dismiss。'
+      note: '智能体运行期间按策略自动处理弹窗（默认接受并记录）；运行结束后弹窗交还给用户。要改成自动取消，把 policy 设为 dismiss。'
     };
   }
 
@@ -748,33 +977,58 @@
   async function screenshot(tabId, params) {
     await guardPage(tabId);
     const fullPage = params.fullPage === true;
-    const result = await send(tabId, 'Page.captureScreenshot', {
-      format: 'png',
-      captureBeyondViewport: fullPage,
-      fromSurface: true
-    });
+    let request = { format: 'png', fromSurface: true };
+    let width = 0;
+    let height = 0;
+    let truncated = false;
+    if (fullPage) {
+      const layout = await send(tabId, 'Page.getLayoutMetrics');
+      const size = (layout && (layout.cssContentSize || layout.contentSize)) || {};
+      width = Math.max(1, Math.ceil(Number(size.width) || 0));
+      const fullHeight = Math.max(1, Math.ceil(Number(size.height) || 0));
+      height = Math.min(FULL_PAGE_MAX_HEIGHT, fullHeight);
+      truncated = fullHeight > height;
+      request = {
+        format: 'jpeg',
+        quality: 80,
+        fromSurface: true,
+        captureBeyondViewport: true,
+        clip: { x: 0, y: 0, width, height, scale: 1 }
+      };
+    }
+    const result = await send(tabId, 'Page.captureScreenshot', request);
     const data = (result && result.data) || '';
-    if (!data) throw new Error('截图失败，页面可能还未渲染');
-    const metrics = await evaluate(tabId, `(function(){ return { w: window.innerWidth, h: window.innerHeight, sh: document.documentElement.scrollHeight }; })()`, { timeout: 5000 }).catch(() => ({}));
+    if (!data) throw new Error(L('截图失败，页面可能还未渲染', 'Screenshot failed; the page may not have rendered yet'));
+    if (!fullPage) {
+      const metrics = await evaluate(tabId, '(function(){ return { w: window.innerWidth, h: window.innerHeight }; })()', { timeout: 5000 }).catch(() => ({}));
+      width = (metrics && metrics.w) || 0;
+      height = (metrics && metrics.h) || 0;
+    }
+    const mime = request.format === 'jpeg' ? 'image/jpeg' : 'image/png';
     const id = 'shot_' + now().toString(36) + Math.random().toString(36).slice(2, 6);
     const entry = {
       id,
       tabId: Number(tabId),
       at: now(),
       url: clip(await tabUrl(tabId), 300),
-      width: metrics && metrics.w ? metrics.w : 0,
-      height: fullPage ? ((metrics && metrics.sh) || 0) : ((metrics && metrics.h) || 0),
+      fullPage,
+      width,
+      height,
       bytes: Math.round(data.length * 0.75),
-      dataUrl: 'data:image/png;base64,' + data
+      dataUrl: `data:${mime};base64,` + data
     };
     try {
       const store = await chrome.storage.session.get(SHOT_KEY);
-      const list = Array.isArray(store[SHOT_KEY]) ? store[SHOT_KEY] : [];
+      let list = Array.isArray(store[SHOT_KEY]) ? store[SHOT_KEY] : [];
+      // Keep at most one full-page shot: they are large and session storage quota is small.
+      if (fullPage) list = list.filter(item => !item.fullPage);
       list.push(entry);
       while (list.length > SHOT_MAX) list.shift();
       await chrome.storage.session.set({ [SHOT_KEY]: list });
     } catch (error) {
-      try { await chrome.storage.session.set({ [SHOT_KEY]: [entry] }); } catch (_) { }
+      try { await chrome.storage.session.set({ [SHOT_KEY]: [entry] }); } catch (_) {
+        try { await chrome.storage.session.remove(SHOT_KEY); } catch (__) { }
+      }
     }
     chrome.runtime.sendMessage({ type: 'MAPUS_SHOT', shot: { id, dataUrl: entry.dataUrl, url: entry.url, width: entry.width, height: entry.height } }).catch(() => { });
     return {
@@ -782,6 +1036,7 @@
       shotId: id,
       width: entry.width,
       height: entry.height,
+      truncated: truncated || undefined,
       kb: Math.round(entry.bytes / 1024),
       note: '截图已推到侧边栏对话里，用户能直接看到；你这边不需要再读图片内容。'
     };
@@ -804,8 +1059,13 @@
       await sleep(400);
       return { ok: true, action: 'reload', hard: params.hard === true };
     }
-    if (!target) throw new Error('url 不能为空');
+    if (!target) throw new Error(L('url 不能为空', 'url must not be empty'));
     const url = /^[a-z]+:\/\//i.test(target) ? target : (/^[\w.-]+\.[a-z]{2,}(\/|$)/i.test(target) ? 'https://' + target : target);
+    let protocol = '';
+    try { protocol = new URL(url).protocol; } catch (_) { protocol = ''; }
+    if (protocol !== 'http:' && protocol !== 'https:') {
+      throw new Error(L('只允许打开 http(s) 地址，已拒绝：', 'Only http(s) URLs are allowed; rejected: ') + clip(target, 80));
+    }
     const result = await send(tabId, 'Page.navigate', { url });
     await sleep(Number(params.settleMs) || 500);
     return { ok: true, action: 'goto', url, frameId: result && result.frameId, errorText: result && result.errorText };
@@ -839,6 +1099,9 @@
     }
     if (action === 'open') {
       const url = String(params.url || 'about:blank');
+      if (url !== 'about:blank' && !/^https?:\/\//i.test(url)) {
+        throw new Error(L('只允许打开 http(s) 地址，已拒绝：', 'Only http(s) URLs are allowed; rejected: ') + clip(url, 80));
+      }
       const tab = await chrome.tabs.create({ url, active: params.active !== false });
       return { ok: true, tabId: tab.id, url: clip(tab.url || url, 200) };
     }
@@ -916,6 +1179,10 @@
   async function detach(tabId) {
     const id = Number(tabId);
     const state = sessions.get(id);
+    if (state && state.idleTimer) {
+      clearTimeout(state.idleTimer);
+      state.idleTimer = null;
+    }
     try {
       await chrome.debugger.detach({ tabId: id });
     } catch (error) {
@@ -936,25 +1203,12 @@
     return ids.length;
   }
 
-  function isAttached(tabId) {
-    const state = sessions.get(Number(tabId));
-    return !!(state && state.attached);
-  }
-
-  async function getShot(shotId) {
-    try {
-      const store = await chrome.storage.session.get(SHOT_KEY);
-      const list = Array.isArray(store[SHOT_KEY]) ? store[SHOT_KEY] : [];
-      return list.find(item => item.id === shotId) || null;
-    } catch (_) { return null; }
-  }
-
   self.MAPUS_BROWSER = {
     attach,
     detach,
     releaseAll,
-    isAttached,
-    getShot,
+    beginRun,
+    endRun,
     send,
     evaluate,
     snapshot,
@@ -972,7 +1226,6 @@
     screenshot,
     go,
     tabs,
-    emulation,
-    stateOf: tabId => sessions.get(Number(tabId)) || null
+    emulation
   };
 })();

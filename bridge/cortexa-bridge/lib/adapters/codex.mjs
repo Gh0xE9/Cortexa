@@ -1,16 +1,38 @@
 import path from 'node:path';
 import readline from 'node:readline';
-import { spawn, execFile } from 'node:child_process';
-import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
 import { formatPrompt } from '../prompt.mjs';
+import { spawnCli, killTree, probeCli, validateModelId, getCliWorkspace } from '../spawn.mjs';
+import { BridgeError, abortError } from '../errors.mjs';
 
-const execFileAsync = promisify(execFile);
 const MCP_SCRIPT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../mcp-server.mjs');
 const CODEX_BIN = process.env.CODEX_BIN || (process.platform === 'win32' ? 'codex.cmd' : 'codex');
+const SESSION_ID_RE = /^[\w-]{1,200}$/;
 
-function toTomlStr(value) {
-  return JSON.stringify(String(value));
+/**
+ * TOML string for `codex -c key=value`. Literal strings ('...') are preferred: they need
+ * no escaping and contain no double quotes, which keeps the Windows command line simple.
+ */
+export function toTomlStr(value) {
+  const s = String(value);
+  if (!/['\r\n\u0000-\u001f]/.test(s)) return `'${s}'`;
+  return JSON.stringify(s);
+}
+
+export function buildCodexArgs({ model, externalSessionId, turnId, turnSecret, bridgeUrl }) {
+  const args = ['exec', '--json', '--skip-git-repo-check', '-s', 'read-only'];
+  if (model) args.push('-m', model);
+  args.push(
+    '-c', `mcp_servers.cortexa.command=${toTomlStr(process.execPath)}`,
+    '-c', `mcp_servers.cortexa.args=[${toTomlStr(MCP_SCRIPT)}]`,
+    '-c', `mcp_servers.cortexa.env.CORTEXA_BRIDGE_URL=${toTomlStr(bridgeUrl)}`,
+    '-c', `mcp_servers.cortexa.env.CORTEXA_TURN_ID=${toTomlStr(turnId)}`,
+    '-c', `mcp_servers.cortexa.env.CORTEXA_TURN_SECRET=${toTomlStr(turnSecret || '')}`
+  );
+  // '-' makes codex read the prompt from stdin.
+  if (externalSessionId) args.push('resume', externalSessionId, '-');
+  else args.push('-');
+  return args;
 }
 
 export const codexAdapter = {
@@ -18,12 +40,7 @@ export const codexAdapter = {
   name: 'Codex CLI',
 
   async detect() {
-    try {
-      await execFileAsync(CODEX_BIN, ['--version'], { timeout: 4000, shell: process.platform === 'win32' });
-      return true;
-    } catch (_) {
-      return false;
-    }
+    return await probeCli(CODEX_BIN, ['--version']);
   },
 
   models() {
@@ -34,49 +51,43 @@ export const codexAdapter = {
     ];
   },
 
-  async run({ prompt, history, context, model, externalSessionId, turnId, bridgeUrl, bridgeToken, emit, signal }) {
-    const args = ['exec', '--json', '--skip-git-repo-check', '--full-auto'];
-    if (model) args.push('-m', model);
-
-    // Inject Cortexa MCP server dynamically via Codex -c overrides
-    args.push(
-      '-c', `mcp_servers.cortexa.command=${toTomlStr(process.execPath)}`,
-      '-c', `mcp_servers.cortexa.args=[${toTomlStr(MCP_SCRIPT)}]`,
-      '-c', `mcp_servers.cortexa.env.CORTEXA_BRIDGE_URL=${toTomlStr(bridgeUrl)}`,
-      '-c', `mcp_servers.cortexa.env.CORTEXA_BRIDGE_TOKEN=${toTomlStr(bridgeToken || '')}`,
-      '-c', `mcp_servers.cortexa.env.CORTEXA_TURN_ID=${toTomlStr(turnId)}`
-    );
-
-    if (externalSessionId) {
-      args.push('resume', externalSessionId);
-    }
-
-    const fullPrompt = formatPrompt(prompt, context, history, Boolean(externalSessionId));
+  async run({ prompt, history, context, model, externalSessionId, turnId, turnSecret, bridgeUrl, emit, signal }) {
+    validateModelId(model);
+    if (signal && signal.aborted) throw abortError();
+    const resumeId = externalSessionId && SESSION_ID_RE.test(externalSessionId) ? externalSessionId : '';
+    const cwd = getCliWorkspace();
+    const args = buildCodexArgs({ model, externalSessionId: resumeId, turnId, turnSecret, bridgeUrl });
+    const fullPrompt = formatPrompt(prompt, context, history, Boolean(resumeId));
 
     return await new Promise((resolve, reject) => {
-      const child = spawn(CODEX_BIN, args, {
-        stdio: ['pipe', 'pipe', 'pipe'],
-        shell: process.platform === 'win32'
-      });
-
-      const onAbort = () => {
-        try { child.kill('SIGTERM'); } catch (_) { }
-      };
-      if (signal) {
-        if (signal.aborted) {
-          onAbort();
-          reject(new DOMException('已中止', 'AbortError'));
-          return;
-        }
-        signal.addEventListener('abort', onAbort, { once: true });
+      let child;
+      try {
+        child = spawnCli(CODEX_BIN, args, { stdio: ['pipe', 'pipe', 'pipe'], cwd });
+      } catch (err) {
+        reject(new BridgeError(`Failed to start Codex CLI: ${err.message}`, 'spawn_failed'));
+        return;
       }
+
+      let settled = false;
+      const finish = (fn, value) => {
+        if (settled) return;
+        settled = true;
+        if (signal) signal.removeEventListener('abort', onAbort);
+        fn(value);
+      };
+      const onAbort = () => killTree(child);
+      if (signal) signal.addEventListener('abort', onAbort, { once: true });
 
       let answer = '';
       let stderr = '';
-      let capturedThread = externalSessionId || '';
+      let errorMessage = '';
+      let capturedThread = resumeId;
       let usage = null;
 
-      child.stderr.on('data', chunk => { stderr += chunk.toString('utf8'); });
+      child.stderr.on('data', chunk => {
+        if (stderr.length < 8000) stderr += chunk.toString('utf8');
+      });
+      child.stdin.on('error', () => { });
 
       const rl = readline.createInterface({ input: child.stdout, crlfDelay: Infinity });
       rl.on('line', line => {
@@ -89,8 +100,16 @@ export const codexAdapter = {
           capturedThread = ev.thread_id;
           return;
         }
-        if (ev.type === 'turn.completed' && ev.usage) {
-          usage = ev.usage;
+        if (ev.type === 'turn.completed') {
+          if (ev.usage) usage = ev.usage;
+          return;
+        }
+        if (ev.type === 'turn.failed') {
+          errorMessage = String((ev.error && ev.error.message) || 'Codex turn failed');
+          return;
+        }
+        if (ev.type === 'error') {
+          if (ev.message) errorMessage = String(ev.message);
           return;
         }
         if (ev.type === 'item.completed' && ev.item) {
@@ -98,27 +117,34 @@ export const codexAdapter = {
           if (item.type === 'reasoning' && item.text) {
             emit({ type: 'reasoning', text: item.text });
           } else if (item.type === 'agent_message' && item.text) {
-            answer += (answer ? '\n' : '') + item.text;
-            emit({ type: 'delta', text: item.text });
+            const text = (answer ? '\n\n' : '') + item.text;
+            answer += text;
+            emit({ type: 'delta', text });
           }
         }
       });
 
       child.on('error', err => {
-        reject(new Error(`启动 Codex CLI 失败：${err.message}`));
+        finish(reject, new BridgeError(`Failed to start Codex CLI: ${err.message}`, 'spawn_failed'));
       });
 
       child.on('close', code => {
-        if (signal) signal.removeEventListener('abort', onAbort);
         if (signal && signal.aborted) {
-          reject(new DOMException('已中止', 'AbortError'));
+          finish(reject, abortError());
           return;
         }
-        if (code !== 0 && !answer) {
-          reject(new Error(`Codex CLI 退出（code=${code}）：${stderr.trim().slice(0, 300) || '请确认已登录 codex CLI'}`));
-          return;
+        if (!answer) {
+          if (errorMessage) {
+            finish(reject, new BridgeError(errorMessage, 'cli_error'));
+            return;
+          }
+          if (code !== 0) {
+            const detail = stderr.trim().slice(0, 300) || 'make sure the codex CLI is installed and logged in';
+            finish(reject, new BridgeError(`Codex CLI exited with code ${code}: ${detail}`, 'cli_exit'));
+            return;
+          }
         }
-        resolve({ answer, usage, externalSessionId: capturedThread });
+        finish(resolve, { answer, usage, externalSessionId: capturedThread });
       });
 
       child.stdin.end(fullPrompt);

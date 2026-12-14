@@ -1,4 +1,4 @@
-import { Fragment, useMemo, useState } from 'react';
+import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import { parseBlocks, parseInline, safeHref } from '../markdown.js';
 import { highlightCode } from '../highlight.js';
 import { buildStreamParts } from '../stream.js';
@@ -8,19 +8,23 @@ import { IconCheck, IconCopy } from './icons.jsx';
 
 function CodeBlock({ lang, text, uiLang = 'auto' }) {
   const [copied, setCopied] = useState(false);
+  const copyTimer = useRef(null);
   const tokens = useMemo(() => highlightCode(text, lang), [text, lang]);
+
+  useEffect(() => () => clearTimeout(copyTimer.current), []);
 
   const onCopy = async () => {
     const ok = await copyText(text);
     if (!ok) return;
     setCopied(true);
-    setTimeout(() => setCopied(false), 1600);
+    clearTimeout(copyTimer.current);
+    copyTimer.current = setTimeout(() => setCopied(false), 1600);
   };
 
   return (
     <div className="md-code">
       <div className="md-code-head">
-        <span>{lang || 'code'}</span>
+        <span>{lang || t(uiLang, 'md.code')}</span>
         <button type="button" className={`md-code-copy${copied ? ' ok' : ''}`} onClick={onCopy}>
           {copied ? <IconCheck /> : <IconCopy />}
           <span>{copied ? t(uiLang, 'msg.copied') : t(uiLang, 'msg.copy')}</span>

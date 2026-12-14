@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
-import { BRIDGE_URLS, buildBridgePrompt, t } from '../i18n.js';
-import { copyText } from '../util.js';
+import { appVersion, BRIDGE_URLS, buildBridgePrompt, providerLabel, t } from '../i18n.js';
+import { copyText, visibleBridgeProviders } from '../util.js';
 import {
   IconBack,
   IconCaretDown,
@@ -141,6 +141,7 @@ export default function SettingsView({ state, store, fullPage = false }) {
   const [toolRounds, setToolRounds] = useState(Number(config.toolRounds) || 40);
   const [streaming, setStreaming] = useState(config.streaming !== false);
   const [autoContext, setAutoContext] = useState(config.autoContext !== false);
+  const [confirmRisky, setConfirmRisky] = useState(config.confirmRisky !== false);
   const [systemPrompt, setSystemPrompt] = useState(config.systemPrompt || '');
 
   const [dshUrl, setDshUrl] = useState(config.dshUrl || 'http://127.0.0.1:7356');
@@ -151,18 +152,46 @@ export default function SettingsView({ state, store, fullPage = false }) {
 
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState(null);
+  const copyTimer = useRef(null);
+
+  useEffect(() => () => clearTimeout(copyTimer.current), []);
 
   useEffect(() => {
     if (!state.config) return;
     setBackend(state.config.backend === 'dsh' ? 'dsh' : 'builtin');
+  }, [state.config && state.config.backend]);
+  useEffect(() => {
+    if (!state.config) return;
     setToolRounds(Number(state.config.toolRounds) || 40);
+  }, [state.config && state.config.toolRounds]);
+  useEffect(() => {
+    if (!state.config) return;
     setStreaming(state.config.streaming !== false);
+  }, [state.config && state.config.streaming]);
+  useEffect(() => {
+    if (!state.config) return;
     setAutoContext(state.config.autoContext !== false);
+  }, [state.config && state.config.autoContext]);
+  useEffect(() => {
+    if (!state.config) return;
+    setConfirmRisky(state.config.confirmRisky !== false);
+  }, [state.config && state.config.confirmRisky]);
+  useEffect(() => {
+    if (!state.config) return;
     setSystemPrompt(state.config.systemPrompt || '');
+  }, [state.config && state.config.systemPrompt]);
+  useEffect(() => {
+    if (!state.config) return;
     setDshUrl(state.config.dshUrl || 'http://127.0.0.1:7356');
+  }, [state.config && state.config.dshUrl]);
+  useEffect(() => {
+    if (!state.config) return;
     setDshProvider(state.config.dshProvider || '');
+  }, [state.config && state.config.dshProvider]);
+  useEffect(() => {
+    if (!state.config) return;
     setDshModel(state.config.dshModel || '');
-  }, [state.config]);
+  }, [state.config && state.config.dshModel]);
 
   const setField = (key, value) => setForm(prev => ({ ...prev, [key]: value }));
 
@@ -277,22 +306,33 @@ export default function SettingsView({ state, store, fullPage = false }) {
   };
 
   const commitRounds = async next => {
+    const prev = Number(config.toolRounds) || 40;
     const clamped = Math.max(5, Math.min(200, Number(next) || 40));
     setToolRounds(clamped);
     const ok = await store.patchConfig({ toolRounds: clamped });
     if (ok) store.notify(t(lang, 'toast.roundsSet', { count: clamped }));
+    else setToolRounds(prev);
   };
 
   const toggleStreaming = async checked => {
     setStreaming(checked);
     const ok = await store.patchConfig({ streaming: checked });
     if (ok) store.notify(t(lang, checked ? 'toast.streamingOn' : 'toast.streamingOff'));
+    else setStreaming(!checked);
   };
 
   const toggleAutoContext = async checked => {
     setAutoContext(checked);
     const ok = await store.patchConfig({ autoContext: checked });
     if (ok) store.notify(t(lang, checked ? 'toast.contextOn' : 'toast.contextOff'));
+    else setAutoContext(!checked);
+  };
+
+  const toggleConfirmRisky = async checked => {
+    setConfirmRisky(checked);
+    const ok = await store.patchConfig({ confirmRisky: checked });
+    if (ok) store.notify(t(lang, checked ? 'toast.confirmOn' : 'toast.confirmOff'));
+    else setConfirmRisky(!checked);
   };
 
   const onSavePrompt = async () => {
@@ -312,7 +352,8 @@ export default function SettingsView({ state, store, fullPage = false }) {
     }
     setPromptCopied(true);
     store.notify(t(lang, 'settings.bridge.promptCopied'));
-    setTimeout(() => setPromptCopied(false), 1800);
+    clearTimeout(copyTimer.current);
+    copyTimer.current = setTimeout(() => setPromptCopied(false), 1800);
   };
 
   const onSaveDsh = async () => {
@@ -356,61 +397,65 @@ export default function SettingsView({ state, store, fullPage = false }) {
     });
     setBusy(false);
     if (res && res.ok && Array.isArray(res.providers)) {
-      const sorted = res.providers.slice().sort((a, b) => Number(Boolean(b.available)) - Number(Boolean(a.available)));
-      setDshProviders(sorted);
-      const currentOk = sorted.find(p => p.id === dshProvider && p.available !== false);
+      const visible = visibleBridgeProviders(res.providers);
+      setDshProviders(visible);
+      const currentOk = visible.find(p => p.id === dshProvider);
       if (!currentOk) {
-        const firstReady = sorted.find(p => p.available !== false);
-        if (firstReady) {
-          setDshProvider(firstReady.id);
-          setDshModel((firstReady.models && firstReady.models[0] && firstReady.models[0].id) || '');
-        }
+        const first = visible[0];
+        setDshProvider(first ? first.id : '');
+        setDshModel(first && first.models[0] ? first.models[0].id : '');
       }
-      setNote({ kind: 'ok', text: t(lang, 'note.providersLoaded', { count: sorted.length }) });
+      if (visible.length) {
+        setNote({ kind: 'ok', text: t(lang, 'note.providersLoaded', { count: visible.length }) });
+      } else {
+        setNote({ kind: 'err', text: t(lang, 'settings.bridge.empty') });
+      }
     } else {
+      setDshProviders([]);
       setNote({ kind: 'err', text: (res && res.error) || t(lang, 'note.readErr') });
     }
   };
 
   useEffect(() => {
-    if (backend !== 'dsh' || !config.dshUrl || dshProviders.length) return;
+    if (backend !== 'dsh' || !config.dshUrl) return undefined;
+    let alive = true;
     store.listDshModels({ backend: 'dsh', dshUrl: config.dshUrl }).then(res => {
+      if (!alive) return;
       if (res && res.ok && Array.isArray(res.providers)) {
-        const sorted = res.providers.slice().sort((a, b) => Number(Boolean(b.available)) - Number(Boolean(a.available)));
-        setDshProviders(sorted);
+        const visible = visibleBridgeProviders(res.providers);
+        setDshProviders(visible);
+        if (dshProvider && !visible.some(p => p.id === dshProvider)) {
+          const first = visible[0];
+          setDshProvider(first ? first.id : '');
+          setDshModel(first && first.models[0] ? first.models[0].id : '');
+        }
       }
     }).catch(() => {});
-  }, [backend, config.dshUrl, dshProviders.length, store]);
+    return () => { alive = false; };
+  }, [backend, config.dshUrl, store]);
 
   const providerOptions = providers.map(p => ({
     value: p.id,
-    label: (p.label || p.id).replace(/\s*\(本地\)\s*$/, ''),
+    label: providerLabel(lang, p),
     badge: p.local ? t(lang, 'composer.menu.local') : ''
   }));
 
   const selectedDshProvider = dshProviders.find(p => p.id === dshProvider);
   const dshProviderOptions = [
-    { value: '', label: t(lang, 'settings.bridge.default') },
-    ...dshProviders.map(p => {
-      const cleanName = String(p.name || p.id).replace(/\s*\((Not detected|未检测到)\)\s*$/i, '');
-      const ok = p.available !== false;
-      return {
-        value: p.id,
-        label: cleanName,
-        badge: t(lang, ok ? 'settings.bridge.ready' : 'settings.bridge.notDetected'),
-        badgeKind: ok ? 'ok' : 'muted',
-        muted: !ok
-      };
-    })
+    { value: '', label: t(lang, 'settings.bridge.auto') },
+    ...dshProviders.map(p => ({
+      value: p.id,
+      label: p.name || p.id,
+      badge: t(lang, 'settings.bridge.ready'),
+      badgeKind: 'ok'
+    }))
   ];
   const dshModelOptions = [
     { value: '', label: t(lang, 'settings.bridge.default') },
     ...(selectedDshProvider ? selectedDshProvider.models || [] : []).map(m => ({ value: m.id, label: m.name || m.id }))
   ];
 
-  const version = (() => {
-    try { return chrome.runtime.getManifest().version; } catch (_) { return '0.0.1'; }
-  })();
+  const version = appVersion();
 
   const show = id => !fullPage || section === id;
   const activeMeta = SECTION_IDS.find(s => s.id === section) || SECTION_IDS[0];
@@ -637,8 +682,8 @@ export default function SettingsView({ state, store, fullPage = false }) {
                         step="5"
                         value={toolRounds}
                         onChange={e => setToolRounds(Number(e.target.value))}
-                        onMouseUp={e => commitRounds(e.target.value)}
-                        onTouchEnd={e => commitRounds(e.target.value)}
+                        onPointerUp={e => commitRounds(e.currentTarget.value)}
+                        onKeyUp={e => commitRounds(e.currentTarget.value)}
                       />
                       <span className="cx-step-val">{t(lang, 'settings.strategy.steps', { count: toolRounds })}</span>
                     </div>
@@ -664,6 +709,17 @@ export default function SettingsView({ state, store, fullPage = false }) {
                     </div>
                     <label className="cx-switch">
                       <input type="checkbox" checked={autoContext} onChange={e => toggleAutoContext(e.target.checked)} />
+                      <span className="cx-switch-track" />
+                    </label>
+                  </div>
+
+                  <div className="cx-toggle-row">
+                    <div className="cx-toggle-info">
+                      <b>{t(lang, 'settings.strategy.confirmRisky')}</b>
+                      <span>{t(lang, 'settings.strategy.confirmRiskySub')}</span>
+                    </div>
+                    <label className="cx-switch">
+                      <input type="checkbox" checked={confirmRisky} onChange={e => toggleConfirmRisky(e.target.checked)} />
                       <span className="cx-switch-track" />
                     </label>
                   </div>

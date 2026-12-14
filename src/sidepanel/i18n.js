@@ -1,7 +1,19 @@
+export function appVersion() {
+  try {
+    if (typeof chrome !== 'undefined' && chrome.runtime && typeof chrome.runtime.getManifest === 'function') {
+      const v = chrome.runtime.getManifest().version;
+      if (v) return v;
+    }
+  } catch (_) { }
+  return '0.0.2';
+}
+
 export const BRIDGE_URLS = {
   repo: 'https://github.com/icecliffs/cortexa',
   releases: 'https://github.com/icecliffs/cortexa/releases',
-  bridgeZip: 'https://github.com/icecliffs/cortexa/releases/latest/download/cortexa-bridge-0.0.1.zip'
+  get bridgeZip() {
+    return `https://github.com/icecliffs/cortexa/releases/latest/download/cortexa-bridge-${appVersion()}.zip`;
+  }
 };
 
 export const MESSAGES = {
@@ -260,7 +272,39 @@ export const MESSAGES = {
     'time.justNow': '刚刚',
     'time.minAgo': '{n} 分钟前',
     'time.hourAgo': '{n} 小时前',
-    'time.dayAgo': '{n} 天前'
+    'time.dayAgo': '{n} 天前',
+
+    'err.noResponse': '后台无响应',
+    'msg.tokens': '{n} tok',
+    'md.code': '代码',
+    'kbd.cutIn': 'Ctrl+Enter',
+    'kbd.cutInMac': '⌘+Enter',
+
+    'queue.paused': '队列已暂停 · {count} 条待发送',
+    'queue.sendNext': '发送下一条',
+
+    'confirm.title': '需要你确认的操作',
+    'confirm.allow': '允许',
+    'confirm.deny': '拒绝',
+    'confirm.args': '参数',
+
+    'settings.strategy.confirmRisky': '高风险操作前先征得我同意',
+    'settings.strategy.confirmRiskySub': '执行脚本、上传文件、跨域请求、读写 Cookie、关闭标签页等操作前弹出确认',
+    'toast.confirmOn': '已开启高风险操作确认',
+    'toast.confirmOff': '已关闭高风险操作确认',
+    'settings.bridge.empty': '桥接当前没有可用的后端，请安装 Claude Code / Codex CLI 或设置 XAI_API_KEY / DEEPSEEK_API_KEY 后重试',
+    'settings.bridge.auto': '自动（优先可用后端）',
+
+    'provider.ollama': 'Ollama',
+    'provider.lmstudio': 'LM Studio',
+    'provider.local': 'vLLM / 本地兼容',
+    'provider.openai': 'OpenAI',
+    'provider.grok': 'Grok (xAI)',
+    'provider.deepseek': 'DeepSeek',
+    'provider.kimi': 'Kimi (Moonshot)',
+    'provider.zhipu': '智谱 GLM',
+    'provider.qwen': '通义千问',
+    'provider.custom': '自定义接口'
   },
   en: {
     'app.settingsTitle': 'Cortexa · Settings',
@@ -517,7 +561,39 @@ export const MESSAGES = {
     'time.justNow': 'Just now',
     'time.minAgo': '{n}m ago',
     'time.hourAgo': '{n}h ago',
-    'time.dayAgo': '{n}d ago'
+    'time.dayAgo': '{n}d ago',
+
+    'err.noResponse': 'No response from background',
+    'msg.tokens': '{n} tok',
+    'md.code': 'code',
+    'kbd.cutIn': 'Ctrl+Enter',
+    'kbd.cutInMac': '⌘+Enter',
+
+    'queue.paused': 'Queue paused · {count} pending',
+    'queue.sendNext': 'Send next',
+
+    'confirm.title': 'Action needs your approval',
+    'confirm.allow': 'Allow',
+    'confirm.deny': 'Deny',
+    'confirm.args': 'Arguments',
+
+    'settings.strategy.confirmRisky': 'Ask before risky actions',
+    'settings.strategy.confirmRiskySub': 'Confirm before running scripts, uploading files, cross-origin requests, reading or writing cookies, or closing tabs',
+    'toast.confirmOn': 'Risky action confirmation enabled',
+    'toast.confirmOff': 'Risky action confirmation disabled',
+    'settings.bridge.empty': 'No backend is available on this bridge. Install Claude Code / Codex CLI or set XAI_API_KEY / DEEPSEEK_API_KEY, then retry.',
+    'settings.bridge.auto': 'Auto (first available backend)',
+
+    'provider.ollama': 'Ollama',
+    'provider.lmstudio': 'LM Studio',
+    'provider.local': 'vLLM / Local compatible',
+    'provider.openai': 'OpenAI',
+    'provider.grok': 'Grok (xAI)',
+    'provider.deepseek': 'DeepSeek',
+    'provider.kimi': 'Kimi (Moonshot)',
+    'provider.zhipu': 'Zhipu GLM',
+    'provider.qwen': 'Qwen (Tongyi)',
+    'provider.custom': 'Custom endpoint'
   }
 };
 
@@ -563,12 +639,21 @@ export function t(pref, key, params) {
   return value;
 }
 
+export function providerLabel(pref, provider) {
+  if (!provider) return '';
+  const key = `provider.${provider.id}`;
+  const locale = resolveLocale(pref);
+  const dict = MESSAGES[locale] || MESSAGES.en;
+  if (dict[key]) return dict[key];
+  return String(provider.label || provider.id || '').replace(/\s*\(本地\)\s*$/, '');
+}
+
 export function buildBridgePrompt(pref = 'auto') {
   const locale = resolveLocale(pref);
   if (locale === 'zh') {
     return [
       '请帮我在本机下载、注册并启动 Cortexa 统一本地桥接（cortexa-bridge，支持 Claude Code / Codex CLI / Grok / DeepSeek）：',
-      `1. 从 ${BRIDGE_URLS.releases} 下载最新的 cortexa-bridge-0.0.1.zip 并解压到合适目录（或克隆 ${BRIDGE_URLS.repo} 使用其中的 bridge/cortexa-bridge 目录）。`,
+      `1. 从 ${BRIDGE_URLS.releases} 下载最新的 cortexa-bridge-${appVersion()}.zip 并解压到合适目录（或克隆 ${BRIDGE_URLS.repo} 使用其中的 bridge/cortexa-bridge 目录）。`,
       '2. 检查 Node.js >= 20，自动探测本机可用的后端（claude CLI、codex CLI 或环境变量 XAI_API_KEY / DEEPSEEK_API_KEY），确认零依赖直接运行。',
       '3. 在后台启动桥接服务（node index.mjs，默认监听 http://127.0.0.1:7356），确认内置 MCP Server 已就绪且 GET /v1/health 返回 ok。',
       '4. 完成后，请严格按以下两行格式输出连接信息，让我直接复制到 Cortexa 设置页即可使用：',
@@ -579,7 +664,7 @@ export function buildBridgePrompt(pref = 'auto') {
 
   return [
     'Please download, register, and start the Cortexa Unified Local Bridge (cortexa-bridge for Claude Code / Codex CLI / Grok / DeepSeek) on this machine:',
-    `1. Download cortexa-bridge-0.0.1.zip from ${BRIDGE_URLS.releases} and unpack it (or clone ${BRIDGE_URLS.repo} and use bridge/cortexa-bridge).`,
+    `1. Download cortexa-bridge-${appVersion()}.zip from ${BRIDGE_URLS.releases} and unpack it (or clone ${BRIDGE_URLS.repo} and use bridge/cortexa-bridge).`,
     '2. Verify Node.js >= 20 and detect available local backends (claude CLI, codex CLI, XAI_API_KEY, or DEEPSEEK_API_KEY). Zero npm dependencies are required.',
     '3. Start the bridge server in the background (node index.mjs, default http://127.0.0.1:7356) and confirm GET /v1/health returns ok with the built-in MCP browser tools ready.',
     '4. When finished, output ONLY the following two lines so I can paste them directly into Cortexa Settings:',

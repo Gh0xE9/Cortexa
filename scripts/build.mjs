@@ -40,6 +40,7 @@ if (!['min', 'mid', 'max'].includes(LEVEL)) {
 }
 
 const BG_ORDER = [
+  'background/common.js',
   'background/browser.js',
   'background/agent.js',
   'background/dsh-bridge.js'

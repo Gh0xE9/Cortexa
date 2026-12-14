@@ -14,6 +14,12 @@ const shotIdOf = preview => {
 
 const isSafeShot = url => typeof url === 'string' && /^data:image\/(png|jpeg|webp);base64,/i.test(url);
 
+const settleRunningTools = (parts, ok = false) => (Array.isArray(parts) ? parts : []).map(part => (
+  part && part.type === 'tool' && part.state === 'running'
+    ? { ...part, state: ok ? 'done' : 'error', ok }
+    : part
+));
+
 const initial = () => ({
   view: 'chat',
   theme: 'auto',
@@ -34,6 +40,7 @@ const initial = () => ({
   session: null,
   messages: [],
   queue: [],
+  confirms: [],
   streaming: false,
   error: null,
   step: null,
@@ -53,6 +60,10 @@ export class AgentStore {
     this.toastTimer = null;
     this.shots = new Map();
     this.bootSeq = 0;
+    this.openSeq = 0;
+    this.scopeSeq = 0;
+    this.windowId = null;
+    this._lastSave = 0;
   }
 
   getState = () => this.state;
@@ -72,10 +83,10 @@ export class AgentStore {
 
   notify(message, kind = 'info') {
     clearTimeout(this.toastTimer);
-    this.set({ toast: { message: String(message || ''), kind } });
+    this.set({ toast: { id: uid('t'), message: String(message || ''), kind } });
     this.toastTimer = setTimeout(() => {
       this.set({ toast: null });
-    }, 2400);
+    }, kind === 'error' ? 4200 : 2400);
   }
 
   setView(view) {
@@ -115,6 +126,10 @@ export class AgentStore {
       return;
     }
     await this.syncActiveTab();
+    try {
+      const win = chrome.windows && chrome.windows.getCurrent ? await chrome.windows.getCurrent() : null;
+      this.windowId = win && typeof win.id === 'number' ? win.id : null;
+    } catch (_) { this.windowId = null; }
     this.bindTabListeners();
     await this.bootstrap();
   }
@@ -217,6 +232,7 @@ export class AgentStore {
       chrome.tabs.onActivated.addListener(() => { this.syncActiveTab(); });
       chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
         if (!tab || !tab.active) return;
+        if (this.windowId !== null && tab.windowId !== undefined && tab.windowId !== this.windowId) return;
         if (changeInfo.url || changeInfo.title || changeInfo.status === 'complete') {
           this.updateTab(tab);
         }
@@ -397,8 +413,11 @@ export class AgentStore {
   }
 
   async loadSessions() {
-    const site = this.state.scope === 'site' ? this.state.site : '';
+    const seq = ++this.scopeSeq;
+    const scope = this.state.scope;
+    const site = scope === 'site' ? this.state.site : '';
     const reply = await send({ to: 'agent', type: 'AGENT_SESSION_LIST', site });
+    if (seq !== this.scopeSeq || scope !== this.state.scope) return;
     if (!reply || !reply.ok) return;
     this.set({ sessions: reply.sessions || [], sessionsLoaded: true });
   }
@@ -416,8 +435,15 @@ export class AgentStore {
   }
 
   async openSession(id, silent) {
+    if (this.state.session && this.state.session.id === id && this.state.messages.length) {
+      this.set({ drawer: false, view: 'chat' });
+      return;
+    }
+    const seq = ++this.openSeq;
+    if (this.saveTimer) this.flush();
     this.discard();
     const reply = await send({ to: 'agent', type: 'AGENT_SESSION_GET', id });
+    if (seq !== this.openSeq) return;
     if (!reply || !reply.ok || !reply.session) {
       if (!silent) this.notify(this.tr('toast.sessionOpenErr'), 'error');
       return;
@@ -432,8 +458,12 @@ export class AgentStore {
         title: session.title || '',
         createdAt: session.createdAt || Date.now()
       },
-      messages: (session.messages || []).map(message => ({ ...message, parts: message.parts || [] })),
+      messages: (session.messages || []).map(message => ({
+        ...message,
+        parts: settleRunningTools(message.parts || [])
+      })),
       queue: [],
+      confirms: [],
       streaming: false,
       error: null,
       step: null,
@@ -443,6 +473,8 @@ export class AgentStore {
   }
 
   newSession() {
+    if (this.saveTimer) this.flush();
+    this.openSeq += 1;
     this.discard();
     this.set({
       view: 'chat',
@@ -455,23 +487,35 @@ export class AgentStore {
       },
       messages: [],
       queue: [],
+      confirms: [],
       streaming: false,
       error: null,
       step: null,
       exhausted: null,
       drawer: false
     });
-    clearTimeout(this.saveTimer);
-    this.saveTimer = null;
   }
 
   async removeSession(id) {
+    const isCurrent = this.state.session && this.state.session.id === id;
+    if (isCurrent) {
+      clearTimeout(this.saveTimer);
+      this.saveTimer = null;
+    }
     await send({ to: 'agent', type: 'AGENT_SESSION_DELETE', id });
     this.set({ sessions: this.state.sessions.filter(item => item.id !== id) });
-    if (this.state.session && this.state.session.id === id) this.newSession();
+    if (isCurrent) {
+      this.discard();
+      this.set({ messages: [] });
+      this.newSession();
+    }
   }
 
   async clearAllSessions() {
+    clearTimeout(this.saveTimer);
+    this.saveTimer = null;
+    this.discard();
+    this.set({ messages: [] });
     await send({ to: 'agent', type: 'AGENT_SESSION_CLEAR_ALL' });
     this.shots.clear();
     this.set({ sessions: [] });
@@ -490,9 +534,9 @@ export class AgentStore {
     const last = messages[messages.length - 1];
     if (last && last.role === 'assistant') {
       if (!last.parts.length && !last.error) messages.pop();
-      else messages[messages.length - 1] = { ...last, aborted: true };
+      else messages[messages.length - 1] = { ...last, parts: settleRunningTools(last.parts), aborted: true };
     }
-    this.set({ messages, streaming: false, step: null });
+    this.set({ messages, streaming: false, step: null, confirms: [] });
     this.save();
   }
 
@@ -503,7 +547,17 @@ export class AgentStore {
       } catch (_) { }
     }
     this.requestId = null;
-    this.set({ streaming: false });
+    this.set({ streaming: false, confirms: [] });
+  }
+
+  respondConfirm(id, allow) {
+    const item = this.state.confirms.find(entry => entry.id === id);
+    if (!item) return;
+    this.set({ confirms: this.state.confirms.filter(entry => entry.id !== id) });
+    if (!this.port) return;
+    try {
+      this.port.postMessage({ type: 'CONFIRM', requestId: item.requestId, id, allow: Boolean(allow) });
+    } catch (_) { }
   }
 
   connect() {
@@ -546,19 +600,19 @@ export class AgentStore {
   }
 
   continueRun() {
-    if (this.state.streaming) return;
-    this.send(this.tr('agent.continuePrompt'));
+    if (this.state.streaming) return false;
+    return this.send(this.tr('agent.continuePrompt'));
   }
 
   enqueue(text) {
     const content = String(text || '').trim();
     if (!content) return false;
-    if (!this.state.streaming) {
-      this.send(content);
-      return true;
+    if (!this.state.streaming && !this.state.queue.length) {
+      return this.send(content);
     }
     const item = { id: uid('q'), text: content, ts: Date.now() };
     this.set({ queue: this.state.queue.concat([item]) });
+    if (!this.state.streaming) this.drainQueue();
     return true;
   }
 
@@ -571,6 +625,10 @@ export class AgentStore {
   }
 
   cutIn(idOrText, isRawText = false) {
+    if (!this.ready()) {
+      this.notify(this.tr('toast.configureFirst'), 'error');
+      return false;
+    }
     let text = '';
     if (isRawText) {
       text = String(idOrText || '').trim();
@@ -582,42 +640,38 @@ export class AgentStore {
     }
     if (!text) return false;
     if (this.state.streaming) this.abort();
-    this.send(text);
-    return true;
+    return this.send(text);
   }
 
   drainQueue() {
     if (this.state.streaming || !this.state.queue.length) return false;
+    if (!this.ready()) return false;
     const [next, ...rest] = this.state.queue;
     this.set({ queue: rest });
-    if (next && next.text) {
-      this.send(next.text);
-      return true;
-    }
+    if (next && next.text) return this.send(next.text);
     return false;
   }
 
   send(text) {
     const content = String(text || '').trim();
-    if (!content) return;
+    if (!content) return false;
     if (this.state.streaming) {
-      this.enqueue(content);
-      return;
+      return this.enqueue(content);
     }
     if (!this.ready()) {
       this.notify(this.tr('toast.configureFirst'), 'error');
       this.openSettingsTab();
-      return;
+      return false;
     }
     if (!this.state.session) this.newSession();
     const messages = this.state.messages.concat([
       { id: uid('m'), role: 'user', parts: [{ type: 'text', text: content }], ts: Date.now() },
       { id: uid('m'), role: 'assistant', parts: [], ts: Date.now() }
     ]);
-    this.set({ messages, error: null, streaming: true, step: null, exhausted: null });
+    this.set({ messages, error: null, streaming: true, step: null, exhausted: null, confirms: [] });
     this.save();
     const port = this.connect();
-    if (!port) return;
+    if (!port) return false;
     this.requestId = uid('req');
     try {
       port.postMessage({
@@ -629,11 +683,17 @@ export class AgentStore {
       });
     } catch (error) {
       this.finish({ type: 'error', message: this.tr('err.sendFailed', { msg: error.message }) });
+      return false;
     }
+    return true;
   }
 
   retry() {
-    if (this.state.streaming) return;
+    if (this.state.streaming) return false;
+    if (!this.ready()) {
+      this.notify(this.tr('toast.configureFirst'), 'error');
+      return false;
+    }
     const messages = this.state.messages.slice();
     if (messages.length && messages[messages.length - 1].role === 'assistant') {
       messages.pop();
@@ -641,9 +701,9 @@ export class AgentStore {
     const lastUser = messages.length && messages[messages.length - 1].role === 'user'
       ? messages.pop()
       : null;
-    if (!lastUser) return;
+    if (!lastUser) return false;
     this.set({ messages });
-    this.send(textOf(lastUser.parts));
+    return this.send(textOf(lastUser.parts));
   }
 
   copy(text) {
@@ -682,6 +742,18 @@ export class AgentStore {
       this.finishTool(event);
       return;
     }
+    if (event.type === 'confirm') {
+      if (!event.id) return;
+      const item = {
+        id: String(event.id),
+        requestId: event.requestId || this.requestId,
+        tool: String(event.tool || ''),
+        args: event.args && typeof event.args === 'object' ? event.args : {},
+        reason: String(event.reason || '')
+      };
+      this.set({ confirms: this.state.confirms.filter(entry => entry.id !== item.id).concat([item]) });
+      return;
+    }
     if (event.type === 'done') {
       this.finish(event);
       return;
@@ -702,6 +774,14 @@ export class AgentStore {
     return true;
   }
 
+  maybeSaveWhileStreaming() {
+    const now = Date.now();
+    if (now - this._lastSave > 2000) {
+      this._lastSave = now;
+      this.save();
+    }
+  }
+
   appendText(text) {
     if (!text) return;
     this.patchLast(last => {
@@ -711,6 +791,7 @@ export class AgentStore {
       else parts.push({ type: 'text', text });
       return { ...last, parts };
     });
+    this.maybeSaveWhileStreaming();
   }
 
   appendReasoning(text, step) {
@@ -726,6 +807,7 @@ export class AgentStore {
       }
       return { ...last, parts };
     });
+    this.maybeSaveWhileStreaming();
   }
 
   pushTool(event) {
@@ -806,9 +888,10 @@ export class AgentStore {
         messages.pop();
       } else {
         const text = textOf(last.parts);
+        const baseParts = settleRunningTools(last.parts, !isError && !aborted);
         const parts = !text && event.answer
-          ? last.parts.concat([{ type: 'text', text: event.answer }])
-          : last.parts;
+          ? baseParts.concat([{ type: 'text', text: event.answer }])
+          : baseParts;
         messages[messages.length - 1] = {
           ...last,
           parts,
@@ -823,6 +906,7 @@ export class AgentStore {
     this.set({
       streaming: false,
       step: null,
+      confirms: [],
       exhausted: !this.harness() && event.exhausted && !aborted
         ? { steps: Number(event.steps) || 0, budget: Number(event.budget) || 0 }
         : null,

@@ -44,6 +44,7 @@ function loadAgent(baseUrl) {
     }
   };
   delete require.cache[require.resolve('../extension/background/agent.js')];
+  require('../extension/background/common.js');
   require('../extension/background/agent.js');
   return globalThis.MAPUS_AGENT;
 }

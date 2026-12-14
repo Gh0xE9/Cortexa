@@ -1,4 +1,4 @@
-import { t } from './i18n.js';
+import { resolveLocale, t } from './i18n.js';
 
 export function send(message) {
   return new Promise(resolve => {
@@ -8,7 +8,7 @@ export function send(message) {
           resolve({ ok: false, error: chrome.runtime.lastError.message });
           return;
         }
-        resolve(response || { ok: false, error: '无响应' });
+        resolve(response || { ok: false, error: t('auto', 'err.noResponse') });
       });
     } catch (error) {
       resolve({ ok: false, error: (error && error.message) || String(error) });
@@ -57,7 +57,7 @@ export function timeAgo(ts, lang = 'auto') {
   if (hour < 24) return t(lang, 'time.hourAgo', { n: hour });
   const day = Math.floor(hour / 24);
   if (day < 30) return t(lang, 'time.dayAgo', { n: day });
-  return new Date(value).toLocaleDateString();
+  return new Date(value).toLocaleDateString(resolveLocale(lang) === 'zh' ? 'zh-CN' : 'en');
 }
 
 export function applyTheme(mode) {
@@ -65,4 +65,35 @@ export function applyTheme(mode) {
   if (!root) return;
   if (mode === 'dark' || mode === 'light') root.dataset.theme = mode;
   else delete root.dataset.theme;
+}
+
+const NOT_DETECTED = /\s*\((?:not detected|未检测到)\)\s*$/i;
+
+export function visibleBridgeProviders(list) {
+  return (Array.isArray(list) ? list : [])
+    .filter(p => p && p.id && p.available !== false && !NOT_DETECTED.test(String(p.name || '')))
+    .map(p => ({
+      ...p,
+      name: String(p.name || p.id).replace(NOT_DETECTED, ''),
+      models: Array.isArray(p.models) ? p.models.filter(m => m && m.id) : []
+    }));
+}
+
+export function prefersReducedMotion() {
+  try {
+    return typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
+  } catch (_) {
+    return false;
+  }
+}
+
+export function isMac() {
+  try {
+    const nav = typeof navigator !== 'undefined' ? navigator : null;
+    if (!nav) return false;
+    const platform = (nav.userAgentData && nav.userAgentData.platform) || nav.platform || '';
+    return /mac/i.test(platform);
+  } catch (_) {
+    return false;
+  }
 }

@@ -2,26 +2,21 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import readline from 'node:readline';
-import { spawn, execFile } from 'node:child_process';
-import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
 import { formatPrompt } from '../prompt.mjs';
+import { spawnCli, killTree, probeCli, validateModelId, getCliWorkspace } from '../spawn.mjs';
+import { BridgeError, abortError } from '../errors.mjs';
 
-const execFileAsync = promisify(execFile);
 const MCP_SCRIPT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../mcp-server.mjs');
 const CLAUDE_BIN = process.env.CLAUDE_BIN || (process.platform === 'win32' ? 'claude.cmd' : 'claude');
+const SESSION_ID_RE = /^[\w-]{1,200}$/;
 
 export const claudeAdapter = {
   id: 'claude',
   name: 'Claude Code CLI',
 
   async detect() {
-    try {
-      await execFileAsync(CLAUDE_BIN, ['--version'], { timeout: 4000, shell: process.platform === 'win32' });
-      return true;
-    } catch (_) {
-      return false;
-    }
+    return await probeCli(CLAUDE_BIN, ['--version']);
   },
 
   models() {
@@ -32,8 +27,17 @@ export const claudeAdapter = {
     ];
   },
 
-  async run({ prompt, history, context, model, externalSessionId, turnId, bridgeUrl, bridgeToken, emit, signal }) {
-    const mcpFile = path.join(os.tmpdir(), `cortexa-mcp-${turnId}.json`);
+  async run({ prompt, history, context, model, externalSessionId, turnId, turnSecret, bridgeUrl, emit, signal }) {
+    validateModelId(model);
+    if (signal && signal.aborted) throw abortError();
+    const resumeId = externalSessionId && SESSION_ID_RE.test(externalSessionId) ? externalSessionId : '';
+    const cwd = getCliWorkspace();
+
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cortexa-'));
+    const mcpFile = path.join(tmpDir, 'mcp.json');
+    const cleanupTmp = () => {
+      try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch (_) { }
+    };
     const mcpConfig = {
       mcpServers: {
         cortexa: {
@@ -41,13 +45,18 @@ export const claudeAdapter = {
           args: [MCP_SCRIPT],
           env: {
             CORTEXA_BRIDGE_URL: bridgeUrl,
-            CORTEXA_BRIDGE_TOKEN: bridgeToken || '',
-            CORTEXA_TURN_ID: turnId
+            CORTEXA_TURN_ID: turnId,
+            CORTEXA_TURN_SECRET: turnSecret || ''
           }
         }
       }
     };
-    fs.writeFileSync(mcpFile, JSON.stringify(mcpConfig), 'utf8');
+    try {
+      fs.writeFileSync(mcpFile, JSON.stringify(mcpConfig), { encoding: 'utf8', mode: 0o600 });
+    } catch (err) {
+      cleanupTmp();
+      throw new BridgeError(`Failed to write MCP config: ${err.message}`, 'mcp_config_failed');
+    }
 
     const args = [
       '-p',
@@ -55,38 +64,47 @@ export const claudeAdapter = {
       '--verbose',
       '--include-partial-messages',
       '--permission-mode', 'bypassPermissions',
-      '--mcp-config', mcpFile
+      '--strict-mcp-config',
+      '--mcp-config', mcpFile,
+      '--disallowedTools', 'Bash,Edit,Write,NotebookEdit'
     ];
     if (model) args.push('--model', model);
-    if (externalSessionId) args.push('--resume', externalSessionId);
+    if (resumeId) args.push('--resume', resumeId);
 
-    const fullPrompt = formatPrompt(prompt, context, history, Boolean(externalSessionId));
+    const fullPrompt = formatPrompt(prompt, context, history, Boolean(resumeId));
 
     return await new Promise((resolve, reject) => {
-      const child = spawn(CLAUDE_BIN, args, {
-        stdio: ['pipe', 'pipe', 'pipe'],
-        shell: process.platform === 'win32'
-      });
-
-      const onAbort = () => {
-        try { child.kill('SIGTERM'); } catch (_) { }
-      };
-      if (signal) {
-        if (signal.aborted) {
-          onAbort();
-          fs.rmSync(mcpFile, { force: true });
-          reject(new DOMException('已中止', 'AbortError'));
-          return;
-        }
-        signal.addEventListener('abort', onAbort, { once: true });
+      let child;
+      try {
+        child = spawnCli(CLAUDE_BIN, args, { stdio: ['pipe', 'pipe', 'pipe'], cwd });
+      } catch (err) {
+        cleanupTmp();
+        reject(new BridgeError(`Failed to start Claude Code: ${err.message}`, 'spawn_failed'));
+        return;
       }
+
+      let settled = false;
+      const finish = (fn, value) => {
+        if (settled) return;
+        settled = true;
+        if (signal) signal.removeEventListener('abort', onAbort);
+        cleanupTmp();
+        fn(value);
+      };
+      const onAbort = () => killTree(child);
+      if (signal) signal.addEventListener('abort', onAbort, { once: true });
 
       let answer = '';
       let stderr = '';
-      let capturedSession = externalSessionId || '';
+      let errorMessage = '';
+      let needSeparator = false;
+      let capturedSession = resumeId;
       let usage = null;
 
-      child.stderr.on('data', chunk => { stderr += chunk.toString('utf8'); });
+      child.stderr.on('data', chunk => {
+        if (stderr.length < 8000) stderr += chunk.toString('utf8');
+      });
+      child.stdin.on('error', () => { });
 
       const rl = readline.createInterface({ input: child.stdout, crlfDelay: Infinity });
       rl.on('line', line => {
@@ -99,10 +117,19 @@ export const claudeAdapter = {
 
         if (ev.type === 'stream_event' && ev.event) {
           const se = ev.event;
+          if (se.type === 'message_start') {
+            if (answer) needSeparator = true;
+            return;
+          }
           if (se.type === 'content_block_delta' && se.delta) {
             if (se.delta.type === 'text_delta' && se.delta.text) {
-              answer += se.delta.text;
-              emit({ type: 'delta', text: se.delta.text });
+              let text = se.delta.text;
+              if (needSeparator) {
+                text = '\n\n' + text;
+                needSeparator = false;
+              }
+              answer += text;
+              emit({ type: 'delta', text });
             } else if (se.delta.type === 'thinking_delta' && se.delta.thinking) {
               emit({ type: 'reasoning', text: se.delta.thinking });
             }
@@ -111,28 +138,36 @@ export const claudeAdapter = {
         }
 
         if (ev.type === 'result') {
-          if (typeof ev.result === 'string' && !answer) answer = ev.result;
           if (ev.usage) usage = ev.usage;
+          if (ev.is_error) {
+            errorMessage = String(ev.result || ev.subtype || 'Claude Code reported an error');
+          } else if (typeof ev.result === 'string' && !answer) {
+            answer = ev.result;
+          }
         }
       });
 
       child.on('error', err => {
-        fs.rmSync(mcpFile, { force: true });
-        reject(new Error(`启动 Claude Code 失败：${err.message}`));
+        finish(reject, new BridgeError(`Failed to start Claude Code: ${err.message}`, 'spawn_failed'));
       });
 
       child.on('close', code => {
-        if (signal) signal.removeEventListener('abort', onAbort);
-        fs.rmSync(mcpFile, { force: true });
         if (signal && signal.aborted) {
-          reject(new DOMException('已中止', 'AbortError'));
+          finish(reject, abortError());
           return;
         }
-        if (code !== 0 && !answer) {
-          reject(new Error(`Claude Code 退出（code=${code}）：${stderr.trim().slice(0, 300) || '请确认已登录 claude CLI'}`));
-          return;
+        if (!answer) {
+          if (errorMessage) {
+            finish(reject, new BridgeError(errorMessage, 'cli_error'));
+            return;
+          }
+          if (code !== 0) {
+            const detail = stderr.trim().slice(0, 300) || 'make sure the claude CLI is installed and logged in';
+            finish(reject, new BridgeError(`Claude Code exited with code ${code}: ${detail}`, 'cli_exit'));
+            return;
+          }
         }
-        resolve({ answer, usage, externalSessionId: capturedSession });
+        finish(resolve, { answer, usage, externalSessionId: capturedSession });
       });
 
       child.stdin.end(fullPrompt);

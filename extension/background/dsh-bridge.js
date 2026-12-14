@@ -2,11 +2,12 @@
   'use strict';
   if (self.MAPUS_DSH) return;
 
+  const { L, abortError, raceAbort, timeoutSignal, withTimeout } = self.CORTEXA_COMMON;
 
   const CONFIG_KEY = 'mapus_agent';
   const DEFAULTS = {
     backend: 'builtin',
-    dshUrl: 'http://127.0.0.1:7355',
+    dshUrl: 'http://127.0.0.1:7356',
     dshToken: '',
     dshProvider: '',
     dshModel: ''
@@ -15,10 +16,15 @@
   const RPC_PATH = '/v1/rpc';
   const CANCEL_PATH = '/v1/cancel';
   const HEALTH_PATH = '/v1/health';
-  const CATALOG_PATH = '/v1/catalog';
+  const TOOLS_PATH = '/v1/tools';
   const MODELS_PATH = '/v1/models';
+  const BRIDGE_NAMES = ['cortexa-bridge', 'dsh-mapus'];
+  const META_TIMEOUT_MS = 5000;
+  const RPC_TIMEOUT_MS = 15000;
+  const CANCEL_TIMEOUT_MS = 5000;
 
-  const active = new Set();
+  // conversation -> { turnId }
+  const turns = new Map();
 
   function normalizeBase(url) {
     const text = String(url || '').trim() || DEFAULTS.dshUrl;
@@ -40,19 +46,26 @@
       dshToken: typeof stored.dshToken === 'string' ? stored.dshToken : '',
       dshProvider: typeof stored.dshProvider === 'string' ? stored.dshProvider.trim() : '',
       dshModel: typeof stored.dshModel === 'string' ? stored.dshModel.trim() : '',
-      autoContext: stored.autoContext !== false
+      autoContext: stored.autoContext !== false,
+      confirmRisky: stored.confirmRisky !== false
     };
   }
 
-  function headers(config) {
-    const out = { 'Content-Type': 'application/json' };
-    if (config.dshToken) out['X-MAPUS-TOKEN'] = config.dshToken;
+  function headers(config, json = true) {
+    const out = {};
+    if (json) out['Content-Type'] = 'application/json';
+    if (config && config.dshToken) out['X-Cortexa-Token'] = config.dshToken;
     return out;
   }
 
   function fail(message) {
-    const error = new Error(message);
-    return error;
+    return new Error(message);
+  }
+
+  function errorText(error) {
+    if (!error) return '';
+    if (error.name === 'TimeoutError') return L('请求超时', 'request timed out');
+    return error.message || String(error);
   }
 
   async function siteOf(tabId) {
@@ -99,32 +112,7 @@
 
   function clip(value, limit) {
     const text = String(value === undefined || value === null ? '' : value);
-    return text.length > limit ? text.slice(0, limit) + `…[共 ${text.length} 字符]` : text;
-  }
-
-  function abortError() {
-    const error = new Error('已中止');
-    error.name = 'AbortError';
-    return error;
-  }
-
-  function raceAbort(promise, signal) {
-    if (!signal) return promise;
-    if (signal.aborted) return Promise.reject(abortError());
-    return new Promise((resolve, reject) => {
-      const onAbort = () => reject(abortError());
-      signal.addEventListener('abort', onAbort, { once: true });
-      promise.then(
-        value => {
-          signal.removeEventListener('abort', onAbort);
-          resolve(value);
-        },
-        error => {
-          signal.removeEventListener('abort', onAbort);
-          reject(error);
-        }
-      );
-    });
+    return text.length > limit ? text.slice(0, limit) + `…[${text.length} chars]` : text;
   }
 
   function preview(value) {
@@ -137,16 +125,30 @@
     }
   }
 
-  async function runTool(name, args, tabId) {
-    if (!self.MAPUS_AGENT || typeof self.MAPUS_AGENT.runTool !== 'function') {
-      return { error: '工具表未就绪，请重新加载扩展' };
+  function toolDefinitions() {
+    const agent = self.MAPUS_AGENT;
+    try {
+      if (agent && typeof agent.toolDefinitions === 'function') return agent.toolDefinitions();
+      if (agent && typeof agent.toolList === 'function') return agent.toolList();
+    } catch (_) { }
+    return [];
+  }
+
+  async function runTool(name, args, tabId, ctx) {
+    const agent = self.MAPUS_AGENT;
+    if (!agent || (typeof agent.executeTool !== 'function' && typeof agent.runTool !== 'function')) {
+      return { error: L('工具表未就绪，请重新加载扩展', 'Tool registry is not ready; reload the extension') };
     }
     const tool = String(name || '').trim();
-    if (!tool) return { error: '工具名为空' };
+    if (!tool) return { error: L('工具名为空', 'Empty tool name') };
+    const params = args && typeof args === 'object' ? args : {};
     try {
-      const result = await self.MAPUS_AGENT.runTool(tool, args && typeof args === 'object' ? args : {}, tabId);
+      const result = typeof agent.executeTool === 'function'
+        ? await agent.executeTool(tool, params, tabId, ctx || {})
+        : await agent.runTool(tool, params, tabId, ctx || {});
       return result === undefined ? { ok: true } : result;
     } catch (error) {
+      if (error && error.name === 'AbortError') throw error;
       return { error: error && error.message ? error.message : String(error) };
     }
   }
@@ -170,264 +172,341 @@
     return { ok: response.ok, status: response.status, body: parsed, text };
   }
 
-  async function run(options) {
-    let conversation = '';
-    let aborted = false;
+  async function postCancel(base, config, conversation, turnId) {
+    const payload = { turnId: turnId || undefined, sessionId: conversation, conversation, reason: 'user' };
     try {
-      return await runTracked(options, value => {
-        conversation = value;
-        active.add(value);
-      });
-    } catch (error) {
-      aborted = Boolean(error && error.name === 'AbortError');
-      throw error;
-    } finally {
-      if (conversation) {
-        active.delete(conversation);
-        if (aborted) {
-          readConfig()
-            .then(config => postJson(normalizeBase(config.dshUrl) + CANCEL_PATH, config, { conversation, reason: 'user' }))
-            .catch(() => { });
-        }
-      }
+      return await postJson(base + CANCEL_PATH, config, payload, timeoutSignal(CANCEL_TIMEOUT_MS));
+    } catch (_) {
+      return null;
     }
   }
 
-  async function runTracked({ tabId, messages, sessionId, emit, signal }, track) {
+  async function run(options) {
+    let conversation = '';
+    try {
+      return await runTracked(options || {}, value => {
+        conversation = value;
+        turns.set(value, { turnId: '' });
+      });
+    } finally {
+      if (conversation) turns.delete(conversation);
+    }
+  }
+
+  async function runTracked({ tabId, messages, sessionId, emit, signal, confirm, confirmRisky }, track) {
     const config = await readConfig();
     const base = normalizeBase(config.dshUrl);
+    const say = typeof emit === 'function' ? emit : () => { };
     const list = Array.isArray(messages) ? messages : [];
     const lastUser = [...list].reverse().find(item => item && item.role === 'user');
     const prompt = messageText(lastUser).trim();
-    if (!prompt) throw fail('消息为空');
+    if (!prompt) throw fail(L('消息为空', 'Message is empty'));
+    if (signal && signal.aborted) throw abortError();
     const site = await siteOf(tabId);
     const conversation = conversationId(sessionId, site, list);
     track(conversation);
+    const turn = turns.get(conversation) || { turnId: '' };
 
-    let context = null;
-    if (config.autoContext !== false && self.MAPUS_AGENT && typeof self.MAPUS_AGENT.buildContext === 'function') {
-      try {
-        context = await self.MAPUS_AGENT.buildContext(tabId);
-      } catch (_) {
-        context = null;
-      }
-    }
-
-    const history = list
-      .slice(0, list.lastIndexOf(lastUser))
-      .filter(item => item && item.role)
-      .map(item => ({ role: item.role, content: messageText(item).slice(0, 2000) }))
-      .filter(item => item.content);
-
-    const startedAt = Date.now();
-    let response;
-    try {
-      response = await fetch(base + TURN_PATH, {
-        method: 'POST',
-        headers: headers(config),
-        body: JSON.stringify({
-          prompt,
-          conversation,
-          context,
-          history,
-          ...(config.dshProvider ? { provider: config.dshProvider } : {}),
-          ...(config.dshModel ? { model: config.dshModel } : {})
-        }),
-        signal,
-        credentials: 'omit',
-        cache: 'no-store'
-      });
-    } catch (error) {
-      if (error && error.name === 'AbortError') throw error;
-      throw fail(`连不上 DeepSeek Harness 桥（${base}）：请确认 dsh 已加载 dsh-mapus 插件；原始错误：${error.message}`);
-    }
-
-    if (response.status === 401) {
-      throw fail('Harness 桥拒绝了请求：Token 不对。请把插件启动时打印的 Token 填到控制大屏 → 设置 → 智能体模型里。');
-    }
-    if (!response.ok) {
-      const text = await response.text().catch(() => '');
-      throw fail(`Harness 桥返回 ${response.status}${text ? '：' + clip(text, 200) : ''}`);
-    }
-    if (!response.body) throw fail('Harness 桥没有返回事件流（可能是 Node 版本过低）');
-
-    const reader = response.body.getReader();
-    const decoder = new TextDecoder();
-    let buffer = '';
-    let answer = '';
-    let usage = null;
-    let steps = 0;
-    let budget = 0;
-    let step = 0;
-    let terminal = null;
-    const pending = [];
-
-    const handle = async event => {
-      if (!event || typeof event !== 'object') return;
-      switch (event.type) {
-        case 'hello':
-          return;
-        case 'step': {
-          step = Number(event.index) || step + 1;
-          steps = Math.max(steps, step);
-          budget = Number(event.total) || budget;
-          emit({ type: 'step', index: step, total: budget, used: Math.max(0, step - 1) });
-          return;
-        }
-        case 'delta': {
-          answer += event.text || '';
-          emit({ type: 'delta', text: event.text || '' });
-          return;
-        }
-        case 'reasoning':
-          emit({ type: 'reasoning', text: event.text || '', step });
-          return;
-        case 'rpc': {
-          const id = String(event.id || '');
-          const name = String(event.tool || '');
-          const args = event.args && typeof event.args === 'object' ? event.args : {};
-          emit({ type: 'tool', id, name, args, step });
-          const began = Date.now();
-          const result = await raceAbort(runTool(name, args, tabId), signal);
-          const ok = !result || !result.error;
-          emit({
-            type: 'tool_result',
-            id,
-            name,
-            ok,
-            preview: preview(result),
-            step,
-            ms: Date.now() - began
-          });
-          pending.push(
-            postJson(base + RPC_PATH, config, { conversation, id, ok, result, error: ok ? undefined : result.error }, signal)
-              .catch(() => null)
-          );
-          return;
-        }
-        case 'done':
-        case 'error':
-        case 'aborted':
-          terminal = event;
-          return;
-        default:
-          return;
-      }
+    let cancelSent = false;
+    const onAbort = () => {
+      if (cancelSent) return;
+      cancelSent = true;
+      postCancel(base, config, conversation, turn.turnId);
     };
+    if (signal) signal.addEventListener('abort', onAbort, { once: true });
 
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      buffer += decoder.decode(value, { stream: true });
-      let index;
-      while ((index = buffer.indexOf('\n')) >= 0) {
-        const raw = buffer.slice(0, index).trim();
-        buffer = buffer.slice(index + 1);
-        if (!raw) continue;
+    try {
+      let context = null;
+      if (config.autoContext !== false && self.MAPUS_AGENT && typeof self.MAPUS_AGENT.buildContext === 'function') {
+        try {
+          context = await self.MAPUS_AGENT.buildContext(tabId);
+        } catch (_) {
+          context = null;
+        }
+      }
+
+      const history = list
+        .slice(0, list.lastIndexOf(lastUser))
+        .filter(item => item && item.role)
+        .map(item => ({ role: item.role, content: messageText(item).slice(0, 2000) }))
+        .filter(item => item.content);
+
+      const startedAt = Date.now();
+      let response;
+      try {
+        response = await fetch(base + TURN_PATH, {
+          method: 'POST',
+          headers: headers(config),
+          body: JSON.stringify({
+            sessionId: conversation,
+            conversation,
+            prompt,
+            history,
+            context,
+            tools: toolDefinitions(),
+            ...(config.dshProvider ? { provider: config.dshProvider } : {}),
+            ...(config.dshModel ? { model: config.dshModel } : {})
+          }),
+          signal,
+          credentials: 'omit',
+          cache: 'no-store'
+        });
+      } catch (error) {
+        if (error && error.name === 'AbortError') throw error;
+        throw fail(L(
+          `连不上 Cortexa Bridge 本地桥接（${base}）：请确认本地桥接已启动；原始错误：${errorText(error)}`,
+          `Cannot reach Cortexa Bridge at ${base}: make sure the local bridge is running. Original error: ${errorText(error)}`
+        ));
+      }
+
+      if (response.status === 401) {
+        throw fail(L(
+          'Cortexa Bridge 拒绝了请求：Token 不正确。请把本地桥接启动时打印的 Token 填到 设置 → 智能体模型 里。',
+          'Cortexa Bridge rejected the request: invalid token. Paste the token printed by the bridge at startup into Settings → Agent model.'
+        ));
+      }
+      if (!response.ok) {
+        const text = await response.text().catch(() => '');
+        throw fail(L(
+          `Cortexa Bridge 返回 ${response.status}${text ? '：' + clip(text, 200) : ''}`,
+          `Cortexa Bridge returned ${response.status}${text ? ': ' + clip(text, 200) : ''}`
+        ));
+      }
+      if (!response.body) {
+        throw fail(L('Cortexa Bridge 没有返回事件流', 'Cortexa Bridge did not return an event stream'));
+      }
+
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = '';
+      let answer = '';
+      let usage = null;
+      let steps = 0;
+      let budget = 0;
+      let step = 0;
+      let terminal = null;
+      const pending = [];
+
+      const settleTool = async event => {
+        const id = String(event.id || '');
+        const name = String(event.tool || event.name || '');
+        const args = event.args && typeof event.args === 'object' ? event.args : {};
+        say({ type: 'tool', id, name, args, step });
+        const began = Date.now();
+        const result = await raceAbort(runTool(name, args, tabId, { signal, confirm, confirmRisky }), signal);
+        if (signal && signal.aborted) throw abortError();
+        const ok = !result || !result.error;
+        say({
+          type: 'tool_result',
+          id,
+          name,
+          ok,
+          preview: preview(result),
+          step,
+          ms: Date.now() - began
+        });
+        pending.push(
+          postJson(base + RPC_PATH, config, {
+            id,
+            ok,
+            result,
+            error: ok ? undefined : String((result && result.error) || L('工具执行失败', 'Tool failed')),
+            turnId: turn.turnId || undefined,
+            sessionId: conversation,
+            conversation
+          }, withTimeout(signal, RPC_TIMEOUT_MS)).catch(() => null)
+        );
+      };
+
+      const handle = async event => {
+        if (!event || typeof event !== 'object') return;
+        switch (event.type) {
+          case 'hello':
+            if (event.turnId) turn.turnId = String(event.turnId);
+            return;
+          case 'step': {
+            step = Number(event.index) || step + 1;
+            steps = Math.max(steps, step);
+            budget = Number(event.total) || budget;
+            say({ type: 'step', index: step, total: budget, used: Math.max(0, step - 1) });
+            return;
+          }
+          case 'delta': {
+            answer += event.text || '';
+            say({ type: 'delta', text: event.text || '' });
+            return;
+          }
+          case 'reasoning':
+            say({ type: 'reasoning', text: event.text || '', step });
+            return;
+          case 'rpc':
+          case 'tool_request':
+            await settleTool(event);
+            return;
+          case 'done':
+          case 'error':
+          case 'aborted':
+            terminal = event;
+            return;
+          default:
+            return;
+        }
+      };
+
+      const handleLine = async line => {
+        const raw = line.trim();
+        if (!raw) return;
         let event;
         try {
           event = JSON.parse(raw);
         } catch (_) {
-          continue;
+          return;
         }
         await handle(event);
-      }
-    }
-    if (buffer.trim()) {
-      try {
-        await handle(JSON.parse(buffer.trim()));
-      } catch (_) {  }
-    }
-    if (pending.length) await Promise.allSettled(pending);
+      };
 
-    if (terminal) {
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        let index;
+        while ((index = buffer.indexOf('\n')) >= 0) {
+          const line = buffer.slice(0, index);
+          buffer = buffer.slice(index + 1);
+          await handleLine(line);
+        }
+      }
+      buffer += decoder.decode();
+      for (const line of buffer.split('\n')) await handleLine(line);
+      if (pending.length) await Promise.allSettled(pending);
+
+      if (!terminal) {
+        if (signal && signal.aborted) throw abortError();
+        throw fail(L('Cortexa Bridge 事件流意外结束', 'Bridge stream ended unexpectedly'));
+      }
       if (terminal.answer && !answer) answer = String(terminal.answer);
       if (terminal.usage) usage = terminal.usage;
-      if (terminal.type === 'error') throw fail(terminal.message || 'Harness 执行失败');
-      if (terminal.type === 'aborted') {
-        const error = new Error(terminal.message || '已中止');
-        error.name = 'AbortError';
-        throw error;
+      if (terminal.type === 'error') {
+        throw fail(terminal.message || L('Cortexa Bridge 执行失败', 'Cortexa Bridge turn failed'));
       }
-    }
+      if (terminal.type === 'aborted') throw abortError(terminal.message || undefined);
 
-    return {
-      answer,
-      usage,
-      steps,
-      budget: budget || steps,
-      exhausted: Boolean(terminal && terminal.exhausted),
-      stuck: false,
-      context: terminal && terminal.context ? terminal.context : context,
-      elapsed: Date.now() - startedAt
-    };
+      return {
+        answer,
+        usage,
+        steps,
+        budget: budget || steps,
+        exhausted: Boolean(terminal.exhausted),
+        stuck: false,
+        context: terminal.context ? terminal.context : context,
+        elapsed: Date.now() - startedAt
+      };
+    } finally {
+      if (signal) signal.removeEventListener('abort', onAbort);
+    }
   }
 
-  async function cancel() {
+  async function cancel(target) {
+    const conversation = target && typeof target === 'object'
+      ? String(target.sessionId || target.conversation || '')
+      : String(target || '');
+    if (!conversation) return false;
     const config = await readConfig();
-    if (config.backend !== 'dsh' || !active.size) return false;
-    const base = normalizeBase(config.dshUrl);
-    const requests = [];
-    for (const conversation of active) {
-      requests.push(
-        postJson(base + CANCEL_PATH, config, { conversation, reason: 'user' }).catch(() => null)
-      );
-    }
-    await Promise.allSettled(requests);
+    const turn = turns.get(conversation);
+    const turnId = (target && typeof target === 'object' && target.turnId) || (turn && turn.turnId) || '';
+    await postCancel(normalizeBase(config.dshUrl), config, conversation, turnId);
     return true;
   }
 
-  async function testConnection(patch) {
+  async function resolvePatchedConfig(patch) {
     const stored = await readConfig();
     const config = { ...stored, ...(patch || {}) };
     config.dshUrl = normalizeBase(config.dshUrl);
     if (patch && typeof patch.dshToken === 'string' && patch.dshToken === '') config.dshToken = stored.dshToken;
+    return config;
+  }
+
+  async function testConnection(patch) {
+    const config = await resolvePatchedConfig(patch);
     try {
-      const health = await fetch(config.dshUrl + HEALTH_PATH, { cache: 'no-store', credentials: 'omit' });
-      if (!health.ok) return { ok: false, error: `桥返回 ${health.status}` };
-      const info = await health.json();
-      if (info && info.name !== 'dsh-mapus' && info.name !== 'cortexa-bridge' && info.name !== undefined) {
-        return { ok: false, error: `该地址不是兼容的本地桥（${info.name || '未知服务'}）` };
-      }
-      if (info && info.authRequired && !config.dshToken) {
-        return { ok: false, error: '桥要求 Token，但控制大屏的设置里没填' };
-      }
-      const catalog = await fetch(config.dshUrl + CATALOG_PATH, {
-        headers: config.dshToken ? { 'X-MAPUS-TOKEN': config.dshToken } : {},
+      const health = await fetch(config.dshUrl + HEALTH_PATH, {
+        headers: headers(config, false),
         cache: 'no-store',
-        credentials: 'omit'
+        credentials: 'omit',
+        signal: timeoutSignal(META_TIMEOUT_MS)
       });
-      if (catalog.status === 401) return { ok: false, error: 'Token 不正确' };
-      if (!catalog.ok) return { ok: false, error: `目录接口返回 ${catalog.status}` };
+      if (!health.ok) {
+        return { ok: false, error: L(`本地桥接健康检查返回 ${health.status}`, `Bridge health check returned ${health.status}`) };
+      }
+      const info = await health.json().catch(() => null);
+      if (!info || !BRIDGE_NAMES.includes(info.name)) {
+        const name = (info && info.name) || L('未知服务', 'unknown service');
+        return {
+          ok: false,
+          error: L(`该地址不是 Cortexa Bridge 本地桥接（${name}）`, `This address is not a Cortexa Bridge (${name})`)
+        };
+      }
+      if (info.authRequired && !config.dshToken) {
+        return {
+          ok: false,
+          error: L('本地桥接要求 Token，但设置里还没有填写', 'The bridge requires a token, but none is configured in Settings')
+        };
+      }
+      const catalog = await fetch(config.dshUrl + TOOLS_PATH, {
+        headers: headers(config, false),
+        cache: 'no-store',
+        credentials: 'omit',
+        signal: timeoutSignal(META_TIMEOUT_MS)
+      });
+      if (catalog.status === 401) return { ok: false, error: L('Token 不正确', 'Invalid token') };
+      if (!catalog.ok) {
+        return { ok: false, error: L(`工具接口返回 ${catalog.status}`, `Tools endpoint returned ${catalog.status}`) };
+      }
       const surface = await catalog.json().catch(() => null);
       const count = surface && Array.isArray(surface.tools) ? surface.tools.length : 0;
-      return { ok: true, url: config.dshUrl, tools: count, uptimeMs: info && info.uptimeMs };
+      return {
+        ok: true,
+        url: config.dshUrl,
+        tools: count,
+        uptimeMs: info.uptimeMs,
+        version: info.version,
+        protocol: info.protocol
+      };
     } catch (error) {
-      return { ok: false, error: `连不上 ${config.dshUrl}：${error.message}` };
+      return { ok: false, error: L(`连不上 ${config.dshUrl}：${errorText(error)}`, `Cannot reach ${config.dshUrl}: ${errorText(error)}`) };
     }
   }
 
   async function listModels(patch) {
-    const stored = await readConfig();
-    const config = { ...stored, ...(patch || {}) };
-    config.dshUrl = normalizeBase(config.dshUrl);
-    if (patch && typeof patch.dshToken === 'string' && patch.dshToken === '') config.dshToken = stored.dshToken;
+    const config = await resolvePatchedConfig(patch);
     try {
       const response = await fetch(config.dshUrl + MODELS_PATH, {
-        headers: config.dshToken ? { 'X-MAPUS-TOKEN': config.dshToken } : {},
+        headers: headers(config, false),
         cache: 'no-store',
-        credentials: 'omit'
+        credentials: 'omit',
+        signal: timeoutSignal(META_TIMEOUT_MS)
       });
-      if (response.status === 401) return { ok: false, error: 'Token 不正确' };
+      if (response.status === 401) return { ok: false, error: L('Token 不正确', 'Invalid token') };
       if (response.status === 404) {
-        return { ok: false, error: '桥版本太旧，没有 /v1/models：重启一次 dsh 让新版插件生效' };
+        return {
+          ok: false,
+          error: L('本地桥接版本太旧，没有 /v1/models：请更新并重启 Cortexa Bridge', 'The bridge is too old (no /v1/models): update and restart Cortexa Bridge')
+        };
       }
-      if (!response.ok) return { ok: false, error: `模型目录接口返回 ${response.status}` };
+      if (!response.ok) {
+        return { ok: false, error: L(`模型目录接口返回 ${response.status}`, `Models endpoint returned ${response.status}`) };
+      }
       const data = await response.json().catch(() => null);
-      if (!data || !Array.isArray(data.providers)) return { ok: false, error: '桥返回的模型目录格式不对' };
-      return { ok: true, providers: data.providers, current: data.current || null, note: data.note || '' };
+      if (!data || !Array.isArray(data.providers)) {
+        return { ok: false, error: L('本地桥接返回的模型目录格式不对', 'The bridge returned a malformed model catalog') };
+      }
+      const UNDETECTED = /\s*\((not detected|未检测到)\)\s*$/i;
+      const providers = data.providers
+        .filter(p => p && p.id && p.available !== false && !UNDETECTED.test(String(p.name || '')))
+        .map(p => ({ ...p, name: String(p.name || p.id).replace(UNDETECTED, ''), models: Array.isArray(p.models) ? p.models : [] }));
+      return { ok: true, providers, current: data.current || null, note: data.note || '' };
     } catch (error) {
-      return { ok: false, error: `连不上 ${config.dshUrl}：${error.message}` };
+      return { ok: false, error: L(`连不上 ${config.dshUrl}：${errorText(error)}`, `Cannot reach ${config.dshUrl}: ${errorText(error)}`) };
     }
   }
 

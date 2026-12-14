@@ -5,11 +5,13 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { createRegistry } from './lib/registry.mjs';
 import { createBridgeServer } from './lib/server.mjs';
+import { killAllChildren } from './lib/spawn.mjs';
 
 const args = new Map(
   process.argv.slice(2).map(a => {
-    const [k, v] = a.replace(/^--/, '').split('=');
-    return [k, v === undefined ? 'true' : v];
+    const raw = a.replace(/^--/, '');
+    const eq = raw.indexOf('=');
+    return eq === -1 ? [raw, 'true'] : [raw.slice(0, eq), raw.slice(eq + 1)];
   })
 );
 
@@ -46,8 +48,18 @@ server.on('error', err => {
   process.exit(1);
 });
 
+let shuttingDown = false;
 const shutdown = () => {
+  if (shuttingDown) {
+    process.exit(0);
+    return;
+  }
+  shuttingDown = true;
+  console.log('[cortexa-bridge] Shutting down: aborting active turns and stopping child processes...');
+  try { server.abortAllTurns(); } catch (_) { }
+  try { killAllChildren(); } catch (_) { }
   server.close(() => process.exit(0));
+  if (typeof server.closeIdleConnections === 'function') server.closeIdleConnections();
   setTimeout(() => process.exit(0), 2000).unref();
 };
 process.on('SIGINT', shutdown);
@@ -59,7 +71,16 @@ server.listen(PORT, '127.0.0.1', async () => {
   console.log('');
   console.log('Cortexa Universal Bridge ready');
   console.log(`Bridge URL: http://127.0.0.1:${PORT}`);
-  if (token) console.log(`Bridge Token: ${token}`);
-  console.log(`Detected backends: ${ready.length ? ready.join(', ') : 'none (install claude / codex CLI or set XAI_API_KEY)'}`);
+  if (token) {
+    console.log(`Bridge Token: ${token}`);
+  } else {
+    console.warn('');
+    console.warn('**************************************************************************');
+    console.warn('* WARNING: authentication is DISABLED (--no-auth).                        *');
+    console.warn('* Any local process can drive your AI backends and your browser through  *');
+    console.warn('* this bridge. Only use this for short local debugging sessions.         *');
+    console.warn('**************************************************************************');
+  }
+  console.log(`Detected backends: ${ready.length ? ready.join(', ') : 'none (install claude / codex CLI or set XAI_API_KEY / DEEPSEEK_API_KEY)'}`);
   console.log('');
 });
