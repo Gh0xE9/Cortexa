@@ -1,0 +1,11 @@
+{
+  "extName": {
+    "message": "Cortexa"
+  },
+  "extDescription": {
+    "message": "AI browser agent workspace in your Chrome side panel — read, extract, click, fill forms, and automate any website."
+  },
+  "actionTitle": {
+    "message": "Cortexa — Open Side Panel"
+  }
+}

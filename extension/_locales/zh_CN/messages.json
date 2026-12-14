@@ -1,0 +1,11 @@
+{
+  "extName": {
+    "message": "Cortexa"
+  },
+  "extDescription": {
+    "message": "浏览器侧边栏 AI 智能体工作台，直接查看并操控浏览器完成各类网页任务。"
+  },
+  "actionTitle": {
+    "message": "Cortexa — 打开侧边栏"
+  }
+}

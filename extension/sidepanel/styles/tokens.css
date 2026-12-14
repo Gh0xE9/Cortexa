@@ -1,0 +1,212 @@
+:root {
+  color-scheme: light dark;
+  --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', 'Segoe UI', sans-serif;
+  --font-mono: 'JetBrains Mono', 'SF Mono', 'Cascadia Code', ui-monospace, Menlo, Consolas, monospace;
+
+  --bg: #ffffff;
+  --bg-canvas: #f7f7f9;
+  --bg-elevated: #ffffff;
+  --glass-bg: rgba(255, 255, 255, 0.84);
+  --surface: #f5f5f7;
+  --surface-2: #ececf0;
+  --surface-hover: #e4e5eb;
+
+  --border: rgba(15, 23, 42, 0.08);
+  --border-strong: rgba(15, 23, 42, 0.14);
+  --top-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.92);
+
+  --ink: #0e1015;
+  --ink-2: #525866;
+  --ink-3: #8a909e;
+
+  --accent: #111216;
+  --accent-ink: #ffffff;
+  --accent-soft: rgba(17, 18, 22, 0.06);
+
+  --brand: #4f5bd5;
+  --brand-2: #0ea5e9;
+  --brand-soft: rgba(79, 91, 213, 0.1);
+  --brand-ring: rgba(79, 91, 213, 0.24);
+
+  /* Flagship Gradient Streaming & Shimmer */
+  --stream-glow: #4f5bd5;
+  --shimmer-bg: linear-gradient(
+    100deg,
+    #8a909e 0%,
+    #8a909e 34%,
+    #0e1015 48%,
+    #4f5bd5 55%,
+    #8a909e 68%,
+    #8a909e 100%
+  );
+  --stream-beam: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(79, 91, 213, 0.55) 28%,
+    rgba(14, 165, 233, 0.72) 50%,
+    rgba(139, 92, 246, 0.55) 72%,
+    transparent 100%
+  );
+  --caret-grad: linear-gradient(180deg, #4f5bd5 0%, #0ea5e9 100%);
+
+  /* Syntax Highlighting (Light) */
+  --syn-comment: #8a909e;
+  --syn-keyword: #5b45d6;
+  --syn-string: #0b7a54;
+  --syn-number: #c2590a;
+  --syn-fn: #1d5bd6;
+
+  --ok: #10b981;
+  --ok-soft: rgba(16, 185, 129, 0.12);
+  --warn: #f59e0b;
+  --warn-soft: rgba(245, 158, 11, 0.14);
+  --err: #e5484d;
+  --err-soft: rgba(229, 72, 77, 0.11);
+
+  --radius-sm: 7px;
+  --radius-md: 11px;
+  --radius-lg: 14px;
+  --radius-xl: 18px;
+
+  --shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.04), 0 0 0 1px rgba(15, 23, 42, 0.025);
+  --shadow-md: 0 10px 30px -6px rgba(15, 23, 42, 0.12), 0 2px 6px rgba(15, 23, 42, 0.05);
+  --shadow-composer: 0 8px 28px -8px rgba(15, 23, 42, 0.09), 0 1px 3px rgba(15, 23, 42, 0.04);
+  --hero-glow: radial-gradient(64% 48% at 50% 14%, rgba(79, 91, 213, 0.08) 0%, rgba(14, 165, 233, 0.04) 45%, transparent 100%);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0b0b0e;
+    --bg-canvas: #070709;
+    --bg-elevated: #121217;
+    --glass-bg: rgba(11, 11, 14, 0.82);
+    --surface: #17171d;
+    --surface-2: #202029;
+    --surface-hover: #282834;
+
+    --border: rgba(255, 255, 255, 0.075);
+    --border-strong: rgba(255, 255, 255, 0.14);
+    --top-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.055);
+
+    --ink: #f3f4f7;
+    --ink-2: #a0a6b5;
+    --ink-3: #6c7280;
+
+    --accent: #f8f9fb;
+    --accent-ink: #0b0b0e;
+    --accent-soft: rgba(255, 255, 255, 0.08);
+
+    --brand: #818cf8;
+    --brand-2: #38bdf8;
+    --brand-soft: rgba(129, 140, 248, 0.14);
+    --brand-ring: rgba(129, 140, 248, 0.28);
+
+    --stream-glow: #c7d2fe;
+    --shimmer-bg: linear-gradient(
+      100deg,
+      #6c7280 0%,
+      #6c7280 34%,
+      #ffffff 48%,
+      #a5b4fc 56%,
+      #6c7280 68%,
+      #6c7280 100%
+    );
+    --stream-beam: linear-gradient(
+      90deg,
+      transparent 0%,
+      rgba(129, 140, 248, 0.72) 28%,
+      rgba(56, 189, 248, 0.85) 50%,
+      rgba(192, 132, 252, 0.7) 72%,
+      transparent 100%
+    );
+    --caret-grad: linear-gradient(180deg, #a5b4fc 0%, #38bdf8 100%);
+
+    --syn-comment: #6c7280;
+    --syn-keyword: #c4b5fd;
+    --syn-string: #6ee7b7;
+    --syn-number: #fcd34d;
+    --syn-fn: #93c5fd;
+
+    --ok: #34d399;
+    --ok-soft: rgba(52, 211, 153, 0.14);
+    --warn: #fbbf24;
+    --warn-soft: rgba(251, 191, 36, 0.14);
+    --err: #f87171;
+    --err-soft: rgba(248, 113, 113, 0.14);
+
+    --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.04);
+    --shadow-md: 0 16px 40px rgba(0, 0, 0, 0.58), 0 0 0 1px rgba(255, 255, 255, 0.06);
+    --shadow-composer: 0 10px 32px rgba(0, 0, 0, 0.48), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+    --hero-glow: radial-gradient(64% 48% at 50% 14%, rgba(129, 140, 248, 0.14) 0%, rgba(56, 189, 248, 0.06) 46%, transparent 100%);
+  }
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #0b0b0e;
+  --bg-canvas: #070709;
+  --bg-elevated: #121217;
+  --glass-bg: rgba(11, 11, 14, 0.82);
+  --surface: #17171d;
+  --surface-2: #202029;
+  --surface-hover: #282834;
+
+  --border: rgba(255, 255, 255, 0.075);
+  --border-strong: rgba(255, 255, 255, 0.14);
+  --top-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.055);
+
+  --ink: #f3f4f7;
+  --ink-2: #a0a6b5;
+  --ink-3: #6c7280;
+
+  --accent: #f8f9fb;
+  --accent-ink: #0b0b0e;
+  --accent-soft: rgba(255, 255, 255, 0.08);
+
+  --brand: #818cf8;
+  --brand-2: #38bdf8;
+  --brand-soft: rgba(129, 140, 248, 0.14);
+  --brand-ring: rgba(129, 140, 248, 0.28);
+
+  --stream-glow: #c7d2fe;
+  --shimmer-bg: linear-gradient(
+    100deg,
+    #6c7280 0%,
+    #6c7280 34%,
+    #ffffff 48%,
+    #a5b4fc 56%,
+    #6c7280 68%,
+    #6c7280 100%
+  );
+  --stream-beam: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(129, 140, 248, 0.72) 28%,
+    rgba(56, 189, 248, 0.85) 50%,
+    rgba(192, 132, 252, 0.7) 72%,
+    transparent 100%
+  );
+  --caret-grad: linear-gradient(180deg, #a5b4fc 0%, #38bdf8 100%);
+
+  --syn-comment: #6c7280;
+  --syn-keyword: #c4b5fd;
+  --syn-string: #6ee7b7;
+  --syn-number: #fcd34d;
+  --syn-fn: #93c5fd;
+
+  --ok: #34d399;
+  --ok-soft: rgba(52, 211, 153, 0.14);
+  --warn: #fbbf24;
+  --warn-soft: rgba(251, 191, 36, 0.14);
+  --err: #f87171;
+  --err-soft: rgba(248, 113, 113, 0.14);
+
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.04);
+  --shadow-md: 0 16px 40px rgba(0, 0, 0, 0.58), 0 0 0 1px rgba(255, 255, 255, 0.06);
+  --shadow-composer: 0 10px 32px rgba(0, 0, 0, 0.48), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  --hero-glow: radial-gradient(64% 48% at 50% 14%, rgba(129, 140, 248, 0.14) 0%, rgba(56, 189, 248, 0.06) 46%, transparent 100%);
+}
+
+:root[data-theme="light"] {
+  color-scheme: light;
+}

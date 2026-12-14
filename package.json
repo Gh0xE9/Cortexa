@@ -1,0 +1,22 @@
+{
+  "name": "cortexa-build",
+  "version": "0.0.1",
+  "private": true,
+  "description": "Cortexa 扩展的打包与发布流程（源码不随包分发）",
+  "scripts": {
+    "bridge": "node bridge/cortexa-bridge/index.mjs",
+    "build:ui": "node scripts/build-ui.mjs",
+    "build": "node scripts/build-ui.mjs && node scripts/build.mjs --level=mid",
+    "build:min": "node scripts/build-ui.mjs && node scripts/build.mjs --level=min",
+    "build:max": "node scripts/build-ui.mjs && node scripts/build.mjs --level=max",
+    "pack:zip": "node scripts/build-ui.mjs && node scripts/build.mjs --level=max && node scripts/pack.mjs",
+    "pack:min": "node scripts/build-ui.mjs && node scripts/build.mjs --level=min && node scripts/pack.mjs",
+    "test": "node --test \"tests/*.test.mjs\""
+  },
+  "devDependencies": {
+    "esbuild": "^0.28.2",
+    "javascript-obfuscator": "^5.9.0",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1"
+  }
+}
