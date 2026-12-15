@@ -9,6 +9,7 @@ globalThis.self = globalThis;
 
 const store = {};
 let connectListener = null;
+let messageListener = null;
 const tabs = { current: { id: 1, url: 'https://example.com/page', title: 'Example' } };
 const browserCalls = [];
 const runMarks = { begin: 0, end: 0 };
@@ -33,7 +34,7 @@ globalThis.chrome = {
   cookies: { getAll: async () => [], set: async () => {} },
   runtime: {
     onConnect: { addListener(fn) { connectListener = fn; } },
-    onMessage: { addListener() {} },
+    onMessage: { addListener(fn) { messageListener = fn; } },
     getPlatformInfo: async () => ({ os: 'win' })
   }
 };
@@ -394,4 +395,39 @@ test('port: ABORT only aborts the targeted request; disconnect aborts the rest',
   } finally {
     await server.close();
   }
+});
+
+test('multi-model provider profile: save multiple models and switch active model', async () => {
+  const sendMsg = payload => new Promise(resolve => {
+    messageListener({ to: 'agent', ...payload }, {}, resolve);
+  });
+
+  const saved = await sendMsg({
+    type: 'AGENT_PROFILE_SAVE',
+    profile: {
+      name: 'DeepSeek',
+      provider: 'deepseek',
+      baseUrl: 'https://api.deepseek.com/v1',
+      apiKey: 'sk-ds-123456789',
+      model: 'deepseek-chat',
+      models: ['deepseek-chat', 'deepseek-reasoner', 'deepseek-chat'],
+      activate: true
+    }
+  });
+  assert.equal(saved.ok, true);
+  const profile = saved.profiles.find(p => p.id === saved.id);
+  assert.deepEqual(profile.models, ['deepseek-chat', 'deepseek-reasoner']);
+  assert.equal(profile.model, 'deepseek-chat');
+  assert.equal(saved.config.model, 'deepseek-chat');
+
+  const switched = await sendMsg({
+    type: 'AGENT_PROFILE_ACTIVATE',
+    id: saved.id,
+    model: 'deepseek-reasoner'
+  });
+  assert.equal(switched.ok, true);
+  assert.equal(switched.config.model, 'deepseek-reasoner');
+  const updated = switched.profiles.find(p => p.id === saved.id);
+  assert.equal(updated.model, 'deepseek-reasoner');
+  assert.deepEqual(updated.models, ['deepseek-chat', 'deepseek-reasoner']);
 });

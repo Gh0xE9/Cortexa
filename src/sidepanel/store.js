@@ -328,8 +328,13 @@ export class AgentStore {
     return reply;
   }
 
-  async activateProfile(id) {
-    const reply = await send({ to: 'agent', type: 'AGENT_PROFILE_ACTIVATE', id });
+  async activateProfile(id, model) {
+    const reply = await send({
+      to: 'agent',
+      type: 'AGENT_PROFILE_ACTIVATE',
+      id,
+      ...(model ? { model } : {})
+    });
     if (!reply || !reply.ok) {
       this.notify((reply && reply.error) || this.tr('toast.switchErr'), 'error');
       return false;
@@ -340,7 +345,8 @@ export class AgentStore {
       ...(reply.config ? { config: reply.config } : {})
     });
     const active = (reply.profiles || []).find(p => p.id === id);
-    this.notify(this.tr('toast.switched', { name: active ? active.name : this.tr('toast.selectedModel') }));
+    const label = model || (active ? active.name : this.tr('toast.selectedModel'));
+    this.notify(this.tr('toast.switched', { name: label }));
     return true;
   }
 

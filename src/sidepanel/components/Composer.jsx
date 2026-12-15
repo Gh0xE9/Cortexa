@@ -188,6 +188,9 @@ export default function Composer({ state, store, draft, onDraftConsumed }) {
   const step = state.step;
   const exhausted = state.exhausted && !state.streaming ? state.exhausted : null;
   const activeProfile = profiles.find(p => p.id === state.activeProfileId);
+  const activeProfileModels = activeProfile && Array.isArray(activeProfile.models) && activeProfile.models.length
+    ? activeProfile.models
+    : (activeProfile && activeProfile.model ? [activeProfile.model] : []);
   const bridgeLabel = (() => {
     if (!config.dshModel && !config.dshProvider) return t(lang, 'composer.bridgeLabel');
     const p = bridgeProviders.find(item => item.id === config.dshProvider);
@@ -198,7 +201,9 @@ export default function Composer({ state, store, draft, onDraftConsumed }) {
     ? t(lang, 'composer.loading')
     : config.backend === 'dsh'
       ? bridgeLabel
-      : (activeProfile ? activeProfile.name : (ready ? config.model : t(lang, 'composer.configureModel')));
+      : (activeProfile
+        ? (activeProfileModels.length > 1 ? (config.model || activeProfile.model || activeProfile.name) : activeProfile.name)
+        : (ready ? config.model : t(lang, 'composer.configureModel')));
 
   return (
     <div className="cx-foot">
@@ -345,37 +350,82 @@ export default function Composer({ state, store, draft, onDraftConsumed }) {
                 {profiles.length ? (
                   <>
                     <div className="cx-menu-title">{t(lang, 'composer.menu.configured')}</div>
-                    {profiles.map(item => (
-                      <button
-                        key={item.id}
-                        type="button"
-                        role="menuitem"
-                        className={`cx-menu-item${config.backend !== 'dsh' && item.id === state.activeProfileId ? ' active' : ''}`}
-                        onClick={() => { store.activateProfile(item.id); setMenu(false); }}
-                      >
-                        <b>
-                          {item.name}
-                          {item.local ? <em className="cx-badge-local">{t(lang, 'composer.menu.local')}</em> : null}
-                        </b>
-                        <span>{item.model}</span>
-                      </button>
-                    ))}
+                    {profiles.map(item => {
+                      const list = Array.isArray(item.models) && item.models.length
+                        ? item.models
+                        : (item.model ? [item.model] : []);
+                      const profileSelected = config.backend !== 'dsh' && item.id === state.activeProfileId;
+                      if (list.length > 1) {
+                        return (
+                          <div key={item.id} className="cx-menu-group">
+                            <div className="cx-menu-group-head">
+                              <span>{item.name}</span>
+                              {item.local ? <em className="cx-badge-local">{t(lang, 'composer.menu.local')}</em> : null}
+                            </div>
+                            {list.map(modelId => {
+                              const active = profileSelected && (config.model || item.model) === modelId;
+                              return (
+                                <button
+                                  key={`${item.id}:${modelId}`}
+                                  type="button"
+                                  role="menuitemradio"
+                                  aria-checked={active}
+                                  className={`cx-menu-item cx-menu-subitem${active ? ' active' : ''}`}
+                                  onClick={() => { store.activateProfile(item.id, modelId); setMenu(false); }}
+                                >
+                                  <span className="cx-menu-item-main">
+                                    <b>{modelId}</b>
+                                  </span>
+                                  {active ? <span className="cx-menu-check"><IconCheck /></span> : null}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        );
+                      }
+                      return (
+                        <button
+                          key={item.id}
+                          type="button"
+                          role="menuitemradio"
+                          aria-checked={profileSelected}
+                          className={`cx-menu-item${profileSelected ? ' active' : ''}`}
+                          onClick={() => { store.activateProfile(item.id, list[0]); setMenu(false); }}
+                        >
+                          <span className="cx-menu-item-main">
+                            <b>
+                              {item.name}
+                              {item.local ? <em className="cx-badge-local">{t(lang, 'composer.menu.local')}</em> : null}
+                            </b>
+                            <span>{item.model}</span>
+                          </span>
+                          {profileSelected ? <span className="cx-menu-check"><IconCheck /></span> : null}
+                        </button>
+                      );
+                    })}
                   </>
                 ) : (
                   <>
                     <div className="cx-menu-title">{t(lang, 'composer.menu.presets')}</div>
-                    {providers.map(preset => (
-                      <button
-                        key={preset.id}
-                        type="button"
-                        role="menuitem"
-                        className={`cx-menu-item${config.backend !== 'dsh' && preset.id === config.provider ? ' active' : ''}`}
-                        onClick={() => { store.selectProvider(preset.id); setMenu(false); }}
-                      >
-                        <b>{providerLabel(lang, preset)}</b>
-                        <span>{preset.model || t(lang, 'composer.menu.customApi')}</span>
-                      </button>
-                    ))}
+                    {providers.map(preset => {
+                      const active = config.backend !== 'dsh' && preset.id === config.provider;
+                      return (
+                        <button
+                          key={preset.id}
+                          type="button"
+                          role="menuitemradio"
+                          aria-checked={active}
+                          className={`cx-menu-item${active ? ' active' : ''}`}
+                          onClick={() => { store.selectProvider(preset.id); setMenu(false); }}
+                        >
+                          <span className="cx-menu-item-main">
+                            <b>{providerLabel(lang, preset)}</b>
+                            <span>{preset.model || t(lang, 'composer.menu.customApi')}</span>
+                          </span>
+                          {active ? <span className="cx-menu-check"><IconCheck /></span> : null}
+                        </button>
+                      );
+                    })}
                   </>
                 )}
                 {config.dshUrl ? (
@@ -384,12 +434,16 @@ export default function Composer({ state, store, draft, onDraftConsumed }) {
                     <div className="cx-menu-title">{t(lang, 'composer.menu.bridge')}</div>
                     <button
                       type="button"
-                      role="menuitem"
+                      role="menuitemradio"
+                      aria-checked={config.backend === 'dsh' && !config.dshProvider && !config.dshModel}
                       className={`cx-menu-item${config.backend === 'dsh' && !config.dshProvider && !config.dshModel ? ' active' : ''}`}
                       onClick={() => { store.activateBridge('', ''); setMenu(false); }}
                     >
-                      <b>{t(lang, 'settings.bridge.auto')}</b>
-                      <span>{config.dshUrl}</span>
+                      <span className="cx-menu-item-main">
+                        <b>{t(lang, 'settings.bridge.auto')}</b>
+                        <span>{config.dshUrl}</span>
+                      </span>
+                      {config.backend === 'dsh' && !config.dshProvider && !config.dshModel ? <span className="cx-menu-check"><IconCheck /></span> : null}
                     </button>
                     {bridgeProviders.map(p => p.models.map(m => {
                       const active = config.backend === 'dsh' && config.dshProvider === p.id && config.dshModel === m.id;
@@ -397,12 +451,16 @@ export default function Composer({ state, store, draft, onDraftConsumed }) {
                         <button
                           key={`${p.id}:${m.id}`}
                           type="button"
-                          role="menuitem"
+                          role="menuitemradio"
+                          aria-checked={active}
                           className={`cx-menu-item${active ? ' active' : ''}`}
                           onClick={() => { store.activateBridge(p.id, m.id); setMenu(false); }}
                         >
-                          <b>{m.name || m.id}</b>
-                          <span>{p.name}</span>
+                          <span className="cx-menu-item-main">
+                            <b>{m.name || m.id}</b>
+                            <span>{p.name}</span>
+                          </span>
+                          {active ? <span className="cx-menu-check"><IconCheck /></span> : null}
                         </button>
                       );
                     }))}
@@ -415,8 +473,10 @@ export default function Composer({ state, store, draft, onDraftConsumed }) {
                   className="cx-menu-item"
                   onClick={() => { store.openSettingsTab(); setMenu(false); }}
                 >
-                  <b>{t(lang, 'composer.menu.manage')}</b>
-                  <span>{t(lang, 'composer.menu.manageSub')}</span>
+                  <span className="cx-menu-item-main">
+                    <b>{t(lang, 'composer.menu.manage')}</b>
+                    <span>{t(lang, 'composer.menu.manageSub')}</span>
+                  </span>
                 </button>
               </div>
             ) : null}

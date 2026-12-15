@@ -5,6 +5,7 @@ import {
   IconBack,
   IconCaretDown,
   IconCheck,
+  IconClose,
   IconCopy,
   IconCpu,
   IconDatabase,
@@ -41,9 +42,26 @@ const BLANK_FORM = () => ({
   hasKey: false,
   keyHint: '',
   model: '',
+  models: [],
   temperature: '0.3',
   maxTokens: '4096'
 });
+
+function parseModelInput(raw) {
+  return String(raw || '')
+    .split(/[\n,]+/)
+    .map(s => s.trim())
+    .filter(Boolean);
+}
+
+function mergeModels(list, extra) {
+  const out = [];
+  for (const item of [...(list || []), ...(extra || [])]) {
+    const text = String(item || '').trim();
+    if (text && !out.includes(text)) out.push(text);
+  }
+  return out;
+}
 
 function CxSelect({ value, options, onChange, placeholder }) {
   const [open, setOpen] = useState(false);
@@ -137,6 +155,7 @@ export default function SettingsView({ state, store, fullPage = false }) {
 
   const [editorOpen, setEditorOpen] = useState(false);
   const [form, setForm] = useState(BLANK_FORM);
+  const [modelInput, setModelInput] = useState('');
   const [discovered, setDiscovered] = useState([]);
   const [toolRounds, setToolRounds] = useState(Number(config.toolRounds) || 40);
   const [streaming, setStreaming] = useState(config.streaming !== false);
@@ -209,22 +228,65 @@ export default function SettingsView({ state, store, fullPage = false }) {
   const onProviderChange = id => {
     const preset = providers.find(item => item.id === id);
     setDiscovered([]);
+    setModelInput('');
+    const presetModels = preset && Array.isArray(preset.models) && preset.models.length
+      ? [preset.model || preset.models[0]]
+      : (preset && preset.model ? [preset.model] : []);
     setForm(prev => ({
       ...prev,
       provider: id,
+      name: prev.id ? prev.name : (preset ? providerLabel(lang, preset) : prev.name),
       baseUrl: preset && preset.baseUrl ? preset.baseUrl : prev.baseUrl,
-      model: preset && preset.model ? preset.model : prev.model
+      model: presetModels[0] || '',
+      models: presetModels
     }));
+  };
+
+  const addDraftModels = () => {
+    const added = parseModelInput(modelInput);
+    if (!added.length) return;
+    setForm(prev => {
+      const nextModels = mergeModels(prev.models, added);
+      return {
+        ...prev,
+        models: nextModels,
+        model: prev.model && nextModels.includes(prev.model) ? prev.model : (nextModels[0] || '')
+      };
+    });
+    setModelInput('');
+  };
+
+  const toggleModelSelection = modelId => {
+    const id = String(modelId || '').trim();
+    if (!id) return;
+    setForm(prev => {
+      const exists = prev.models.includes(id);
+      const nextModels = exists
+        ? prev.models.filter(m => m !== id)
+        : [...prev.models, id];
+      const nextDefault = nextModels.includes(prev.model) ? prev.model : (nextModels[0] || '');
+      return { ...prev, models: nextModels, model: nextDefault };
+    });
+  };
+
+  const removeModelSelection = modelId => {
+    setForm(prev => {
+      const nextModels = prev.models.filter(m => m !== modelId);
+      const nextDefault = nextModels.includes(prev.model) ? prev.model : (nextModels[0] || '');
+      return { ...prev, models: nextModels, model: nextDefault };
+    });
   };
 
   const openNewEditor = () => {
     setForm(BLANK_FORM());
+    setModelInput('');
     setDiscovered([]);
     setNote(null);
     setEditorOpen(true);
   };
 
   const startEdit = item => {
+    const list = mergeModels(item.models, item.model ? [item.model] : []);
     setForm({
       id: item.id,
       name: item.name || '',
@@ -233,10 +295,12 @@ export default function SettingsView({ state, store, fullPage = false }) {
       apiKey: '',
       hasKey: Boolean(item.hasKey),
       keyHint: item.keyHint || '',
-      model: item.model || '',
+      model: item.model || list[0] || '',
+      models: list,
       temperature: String(item.temperature ?? 0.3),
       maxTokens: String(item.maxTokens || 4096)
     });
+    setModelInput('');
     setDiscovered([]);
     setNote(null);
     setEditorOpen(true);
@@ -245,24 +309,35 @@ export default function SettingsView({ state, store, fullPage = false }) {
   const closeEditor = () => {
     setEditorOpen(false);
     setForm(BLANK_FORM());
+    setModelInput('');
     setDiscovered([]);
     setNote(null);
   };
 
+  const resolveFormModels = () => {
+    const merged = mergeModels(form.models, parseModelInput(modelInput));
+    const primary = (form.model && merged.includes(form.model)) ? form.model : (merged[0] || '');
+    return { models: merged, primary };
+  };
+
   const onSaveProfile = async activate => {
-    if (!form.baseUrl.trim() || !form.model.trim()) {
+    const { models: mergedModels, primary } = resolveFormModels();
+    if (!form.baseUrl.trim() || !primary) {
       setNote({ kind: 'err', text: t(lang, 'note.fillUrlModel') });
       return;
     }
     setBusy(true);
     setNote(null);
+    const preset = providers.find(item => item.id === form.provider);
+    const fallbackName = mergedModels.length > 1 && preset ? providerLabel(lang, preset) : primary;
     const res = await store.saveProfile({
       id: form.id || undefined,
-      name: form.name.trim() || form.model.trim(),
+      name: form.name.trim() || fallbackName,
       provider: form.provider,
       baseUrl: form.baseUrl.trim(),
       apiKey: form.apiKey.trim(),
-      model: form.model.trim(),
+      model: primary,
+      models: mergedModels,
       temperature: Number(form.temperature),
       maxTokens: Number(form.maxTokens) || 4096,
       activate
@@ -275,7 +350,8 @@ export default function SettingsView({ state, store, fullPage = false }) {
   };
 
   const onTestProfile = async () => {
-    if (!form.baseUrl.trim() || !form.model.trim()) {
+    const { primary } = resolveFormModels();
+    if (!form.baseUrl.trim() || !primary) {
       setNote({ kind: 'err', text: t(lang, 'note.fillUrlModel') });
       return;
     }
@@ -286,10 +362,10 @@ export default function SettingsView({ state, store, fullPage = false }) {
       profileId: form.id || undefined,
       baseUrl: form.baseUrl.trim(),
       apiKey: form.apiKey.trim(),
-      model: form.model.trim()
+      model: primary
     });
     setBusy(false);
-    if (res && res.ok) setNote({ kind: 'ok', text: t(lang, 'note.connOk', { model: res.model || form.model }) });
+    if (res && res.ok) setNote({ kind: 'ok', text: t(lang, 'note.connOk', { model: res.model || primary }) });
     else setNote({ kind: 'err', text: (res && res.error) || t(lang, 'note.connErr') });
   };
 
@@ -308,7 +384,10 @@ export default function SettingsView({ state, store, fullPage = false }) {
     setBusy(false);
     if (res && res.ok && Array.isArray(res.models) && res.models.length) {
       setDiscovered(res.models);
-      if (!form.model.trim()) setField('model', res.models[0]);
+      setForm(prev => {
+        if (prev.models.length) return prev;
+        return { ...prev, model: res.models[0], models: [res.models[0]] };
+      });
       setNote({ kind: 'ok', text: t(lang, 'note.fetched', { count: res.models.length }) });
     } else {
       setDiscovered([]);
@@ -510,19 +589,43 @@ export default function SettingsView({ state, store, fullPage = false }) {
                 <div className="cx-profile-list">
                   {profiles.map(item => {
                     const isActive = item.id === state.activeProfileId && config.backend !== 'dsh';
+                    const itemModels = mergeModels(item.models, item.model ? [item.model] : []);
                     return (
                       <div key={item.id} className={`cx-profile-card${isActive ? ' active' : ''}`}>
                         <div className="cx-profile-main">
                           <div className="cx-profile-title">
                             <span>{item.name}</span>
                             {item.local ? <em className="cx-badge-local">{t(lang, 'composer.menu.local')}</em> : null}
+                            {itemModels.length > 1 ? <em className="cx-badge-local">{t(lang, 'settings.profiles.modelsCount', { count: itemModels.length })}</em> : null}
                             {isActive ? <em className="cx-badge-active">{t(lang, 'settings.profiles.active')}</em> : null}
                           </div>
                           <div className="cx-profile-sub">
-                            <span>{item.model}</span>
-                            <span>·</span>
+                            {itemModels.length <= 1 ? (
+                              <>
+                                <span>{item.model}</span>
+                                <span>·</span>
+                              </>
+                            ) : null}
                             <span>{item.baseUrl}</span>
                           </div>
+                          {itemModels.length > 1 ? (
+                            <div className="cx-profile-models">
+                              {itemModels.map(m => {
+                                const modelActive = isActive && (config.model || item.model) === m;
+                                return (
+                                  <button
+                                    key={m}
+                                    type="button"
+                                    className={`cx-model-chip${modelActive ? ' on' : ''}`}
+                                    onClick={() => store.activateProfile(item.id, m)}
+                                  >
+                                    {modelActive ? <IconCheck /> : null}
+                                    <span>{m}</span>
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          ) : null}
                         </div>
                         <div className="cx-profile-actions">
                           {!isActive ? (
@@ -590,36 +693,87 @@ export default function SettingsView({ state, store, fullPage = false }) {
                     </div>
 
                     <div className="cx-field">
-                      <label htmlFor="cx-model">{t(lang, 'settings.editor.model')}</label>
+                      <label htmlFor="cx-model">{t(lang, 'settings.editor.models')}</label>
+                      {form.models.length ? (
+                        <div className="cx-selected-models">
+                          {form.models.map(m => {
+                            const isDefault = form.model === m;
+                            return (
+                              <span key={m} className={`cx-model-tag${isDefault ? ' on' : ''}`}>
+                                <button
+                                  type="button"
+                                  className="cx-model-tag-name"
+                                  onClick={() => setField('model', m)}
+                                  title={t(lang, 'settings.editor.defaultTag')}
+                                >
+                                  <span>{m}</span>
+                                  {isDefault && form.models.length > 1 ? <em>{t(lang, 'settings.editor.defaultTag')}</em> : null}
+                                </button>
+                                <button
+                                  type="button"
+                                  className="cx-model-tag-rm"
+                                  onClick={() => removeModelSelection(m)}
+                                  aria-label={m}
+                                >
+                                  <IconClose />
+                                </button>
+                              </span>
+                            );
+                          })}
+                        </div>
+                      ) : null}
                       <div className="cx-input-inline">
                         <input
                           id="cx-model"
                           type="text"
-                          value={form.model}
-                          placeholder="qwen2.5:14b / deepseek-r1:14b / gpt-4o-mini"
-                          onChange={e => setField('model', e.target.value)}
+                          value={modelInput}
+                          placeholder={t(lang, 'settings.editor.modelInputPh')}
+                          onChange={e => setModelInput(e.target.value)}
+                          onKeyDown={e => {
+                            if (e.key === 'Enter') {
+                              e.preventDefault();
+                              addDraftModels();
+                            }
+                          }}
                         />
+                        <button type="button" className="cx-btn sm" onClick={addDraftModels} disabled={busy || !modelInput.trim()}>
+                          <IconPlus />
+                          <span>{t(lang, 'settings.editor.modelAdd')}</span>
+                        </button>
                         <button type="button" className="cx-btn sm" onClick={onFetchModels} disabled={busy}>
                           {t(lang, 'settings.editor.fetch')}
                         </button>
                       </div>
-                      {discovered.length ? (
-                        <div className="cx-model-chips">
-                          {discovered.slice(0, 24).map(m => (
-                            <button
-                              key={m}
-                              type="button"
-                              className={`cx-model-chip${form.model === m ? ' on' : ''}`}
-                              onClick={() => {
-                                setField('model', m);
-                                if (!form.name.trim()) setField('name', m);
-                              }}
-                            >
-                              {m}
-                            </button>
-                          ))}
-                        </div>
-                      ) : null}
+                      <span className="cx-field-hint">{t(lang, 'settings.editor.modelsHint')}</span>
+                      {(() => {
+                        const preset = providers.find(p => p.id === form.provider);
+                        const presetList = preset && Array.isArray(preset.models) ? preset.models : [];
+                        const showList = discovered.length ? discovered.slice(0, 32) : presetList;
+                        if (!showList.length) return null;
+                        return (
+                          <div className="cx-model-pool">
+                            <span className="cx-model-pool-label">
+                              {t(lang, discovered.length ? 'settings.editor.fetchedModels' : 'settings.editor.presetModels')}
+                            </span>
+                            <div className="cx-model-chips">
+                              {showList.map(m => {
+                                const selected = form.models.includes(m);
+                                return (
+                                  <button
+                                    key={m}
+                                    type="button"
+                                    className={`cx-model-chip${selected ? ' on' : ''}`}
+                                    onClick={() => toggleModelSelection(m)}
+                                  >
+                                    {selected ? <IconCheck /> : null}
+                                    <span>{m}</span>
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          </div>
+                        );
+                      })()}
                     </div>
 
                     <div className="cx-field">

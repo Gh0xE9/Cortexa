@@ -26,16 +26,16 @@
   ].join('\n');
 
   const DEFAULT_PROVIDERS = {
-    ollama: { label: 'Ollama (本地)', baseUrl: 'http://127.0.0.1:11434/v1', model: 'qwen2.5:14b', local: true },
-    lmstudio: { label: 'LM Studio (本地)', baseUrl: 'http://127.0.0.1:1234/v1', model: '', local: true },
-    local: { label: 'vLLM / 本地兼容', baseUrl: 'http://127.0.0.1:8000/v1', model: '', local: true },
-    openai: { label: 'OpenAI', baseUrl: 'https://api.openai.com/v1', model: 'gpt-4o-mini' },
-    grok: { label: 'Grok (xAI)', baseUrl: 'https://api.x.ai/v1', model: 'grok-3' },
-    deepseek: { label: 'DeepSeek', baseUrl: 'https://api.deepseek.com/v1', model: 'deepseek-chat' },
-    kimi: { label: 'Kimi (Moonshot)', baseUrl: 'https://api.moonshot.cn/v1', model: 'moonshot-v1-32k' },
-    zhipu: { label: '智谱 GLM', baseUrl: 'https://open.bigmodel.cn/api/paas/v4', model: 'glm-4-flash' },
-    qwen: { label: '通义千问', baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1', model: 'qwen-plus' },
-    custom: { label: '自定义接口', baseUrl: '', model: '' }
+    ollama: { label: 'Ollama (本地)', baseUrl: 'http://127.0.0.1:11434/v1', model: 'qwen2.5:14b', models: ['qwen2.5:14b', 'deepseek-r1:14b', 'llama3.2'], local: true },
+    lmstudio: { label: 'LM Studio (本地)', baseUrl: 'http://127.0.0.1:1234/v1', model: '', models: [], local: true },
+    local: { label: 'vLLM / 本地兼容', baseUrl: 'http://127.0.0.1:8000/v1', model: '', models: [], local: true },
+    openai: { label: 'OpenAI', baseUrl: 'https://api.openai.com/v1', model: 'gpt-4o-mini', models: ['gpt-4o-mini', 'gpt-4o', 'o3-mini'] },
+    grok: { label: 'Grok (xAI)', baseUrl: 'https://api.x.ai/v1', model: 'grok-3', models: ['grok-3', 'grok-3-mini'] },
+    deepseek: { label: 'DeepSeek', baseUrl: 'https://api.deepseek.com/v1', model: 'deepseek-chat', models: ['deepseek-chat', 'deepseek-reasoner'] },
+    kimi: { label: 'Kimi (Moonshot)', baseUrl: 'https://api.moonshot.cn/v1', model: 'moonshot-v1-32k', models: ['moonshot-v1-32k', 'moonshot-v1-128k', 'kimi-k2-0711-preview'] },
+    zhipu: { label: '智谱 GLM', baseUrl: 'https://open.bigmodel.cn/api/paas/v4', model: 'glm-4-flash', models: ['glm-4-flash', 'glm-4-plus', 'glm-z1-flash'] },
+    qwen: { label: '通义千问', baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1', model: 'qwen-plus', models: ['qwen-plus', 'qwen-max', 'qwq-32b'] },
+    custom: { label: '自定义接口', baseUrl: '', model: '', models: [] }
   };
 
   const DEFAULT_CONFIG = {
@@ -1411,14 +1411,32 @@
     } catch (_) { return false; }
   }
 
+  function normalizeModels(raw, primary) {
+    const out = [];
+    const push = value => {
+      const text = String(value || '').trim();
+      if (text && !out.includes(text)) out.push(text);
+    };
+    if (Array.isArray(raw)) {
+      for (const item of raw) push(item);
+    } else if (typeof raw === 'string') {
+      for (const part of raw.split(/[\n,]+/)) push(part);
+    }
+    push(primary);
+    return out.slice(0, 50);
+  }
+
   function maskProfile(profile) {
     const key = typeof profile.apiKey === 'string' ? profile.apiKey : '';
+    const models = normalizeModels(profile.models, profile.model);
+    const activeModel = (profile.model && models.includes(profile.model)) ? profile.model : (models[0] || '');
     return {
       id: profile.id,
-      name: profile.name || profile.model || '未命名模型',
+      name: profile.name || activeModel || '未命名模型',
       provider: profile.provider || 'custom',
       baseUrl: profile.baseUrl || '',
-      model: profile.model || '',
+      model: activeModel,
+      models,
       temperature: profile.temperature ?? 0.3,
       maxTokens: profile.maxTokens || 4096,
       local: isLocalUrl(profile.baseUrl || ''),
@@ -1462,9 +1480,11 @@
     const id = input && input.id ? String(input.id) : `p_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
     const existing = profiles.find(item => item.id === id);
     const baseUrl = String((input && input.baseUrl) || '').trim().replace(/\/+$/, '');
-    const model = String((input && input.model) || '').trim();
+    const rawPrimary = String((input && input.model) || '').trim();
+    const models = normalizeModels(input && input.models, rawPrimary);
+    const model = (rawPrimary && models.includes(rawPrimary)) ? rawPrimary : (models[0] || '');
     if (!baseUrl) return { ok: false, error: L('请填写接口地址 (Base URL)', 'Enter the API base URL') };
-    if (!model) return { ok: false, error: L('请填写模型名称', 'Enter the model name') };
+    if (!model) return { ok: false, error: L('请至少添加一个模型名称', 'Add at least one model name') };
     let apiKey = existing ? (existing.apiKey || '') : '';
     if (input && input.clearKey === true) apiKey = '';
     else if (input && typeof input.apiKey === 'string' && input.apiKey.trim()) apiKey = input.apiKey.trim();
@@ -1477,6 +1497,7 @@
       baseUrl,
       apiKey,
       model,
+      models,
       temperature: Number.isFinite(temp) ? Math.max(0, Math.min(2, temp)) : 0.3,
       maxTokens: Math.max(256, Math.min(32000, Number(input && input.maxTokens) || 4096))
     };
@@ -1502,22 +1523,29 @@
     return { ok: true, id, profiles: nextList.map(maskProfile), activeId: nextActiveId, config: publicConfig(config) };
   }
 
-  async function activateProfile(id) {
+  async function activateProfile(id, requestedModel) {
     const { profiles } = await readProfiles();
     const target = profiles.find(item => item.id === id);
     if (!target) return { ok: false, error: L('未找到该模型配置', 'Model profile not found') };
-    await chrome.storage.local.set({ [ACTIVE_PROFILE_KEY]: target.id });
+    const picked = String(requestedModel || '').trim();
+    const models = normalizeModels(target.models, target.model);
+    const nextModel = picked || target.model || models[0] || '';
+    const nextModels = picked && !models.includes(picked) ? [...models, picked] : models;
+    const nextProfiles = profiles.map(item => (
+      item.id === target.id ? { ...item, model: nextModel, models: nextModels } : item
+    ));
+    await chrome.storage.local.set({ [PROFILES_KEY]: nextProfiles, [ACTIVE_PROFILE_KEY]: target.id });
     const config = await writeConfig({
       backend: 'builtin',
       provider: target.provider,
       baseUrl: target.baseUrl,
       apiKey: target.apiKey || '',
       clearKey: !target.apiKey,
-      model: target.model,
+      model: nextModel,
       temperature: target.temperature,
       maxTokens: target.maxTokens
     });
-    return { ok: true, profiles: profiles.map(maskProfile), activeId: target.id, config: publicConfig(config) };
+    return { ok: true, profiles: nextProfiles.map(maskProfile), activeId: target.id, config: publicConfig(config) };
   }
 
   async function deleteProfile(id) {
@@ -1919,7 +1947,7 @@
             return;
           }
           case 'AGENT_PROFILE_ACTIVATE': {
-            sendResponse(await activateProfile(String(message.id || '')));
+            sendResponse(await activateProfile(String(message.id || ''), message.model));
             return;
           }
           case 'AGENT_PROFILE_DELETE': {
