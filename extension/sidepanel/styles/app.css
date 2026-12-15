@@ -56,17 +56,6 @@
   object-fit: contain;
 }
 
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) .cx-brand-logo,
-  :root:not([data-theme="light"]) .cx-empty-mark img {
-    filter: invert(1);
-  }
-}
-:root[data-theme="dark"] .cx-brand-logo,
-:root[data-theme="dark"] .cx-empty-mark img {
-  filter: invert(1);
-}
-
 .cx-site-pill {
   display: inline-flex;
   align-items: center;
