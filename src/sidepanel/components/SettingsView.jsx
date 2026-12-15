@@ -141,7 +141,13 @@ export default function SettingsView({ state, store, fullPage = false }) {
   const [toolRounds, setToolRounds] = useState(Number(config.toolRounds) || 40);
   const [streaming, setStreaming] = useState(config.streaming !== false);
   const [autoContext, setAutoContext] = useState(config.autoContext !== false);
-  const [confirmRisky, setConfirmRisky] = useState(config.confirmRisky !== false);
+  const [approvalMode, setApprovalMode] = useState(
+    config.approvalMode === 'turbo' || config.confirmRisky === false
+      ? 'turbo'
+      : config.approvalMode === 'auto'
+        ? 'auto'
+        : 'review'
+  );
   const [systemPrompt, setSystemPrompt] = useState(config.systemPrompt || '');
 
   const [dshUrl, setDshUrl] = useState(config.dshUrl || 'http://127.0.0.1:7356');
@@ -174,8 +180,13 @@ export default function SettingsView({ state, store, fullPage = false }) {
   }, [state.config && state.config.autoContext]);
   useEffect(() => {
     if (!state.config) return;
-    setConfirmRisky(state.config.confirmRisky !== false);
-  }, [state.config && state.config.confirmRisky]);
+    const mode = state.config.approvalMode === 'turbo' || state.config.confirmRisky === false
+      ? 'turbo'
+      : state.config.approvalMode === 'auto'
+        ? 'auto'
+        : 'review';
+    setApprovalMode(mode);
+  }, [state.config && state.config.approvalMode, state.config && state.config.confirmRisky]);
   useEffect(() => {
     if (!state.config) return;
     setSystemPrompt(state.config.systemPrompt || '');
@@ -328,11 +339,12 @@ export default function SettingsView({ state, store, fullPage = false }) {
     else setAutoContext(!checked);
   };
 
-  const toggleConfirmRisky = async checked => {
-    setConfirmRisky(checked);
-    const ok = await store.patchConfig({ confirmRisky: checked });
-    if (ok) store.notify(t(lang, checked ? 'toast.confirmOn' : 'toast.confirmOff'));
-    else setConfirmRisky(!checked);
+  const selectApprovalMode = async mode => {
+    const prev = approvalMode;
+    setApprovalMode(mode);
+    const ok = await store.patchConfig({ approvalMode: mode, confirmRisky: mode !== 'turbo' });
+    if (ok) store.notify(t(lang, 'toast.permSet', { mode: t(lang, `perm.${mode}`) }));
+    else setApprovalMode(prev);
   };
 
   const onSavePrompt = async () => {
@@ -713,15 +725,22 @@ export default function SettingsView({ state, store, fullPage = false }) {
                     </label>
                   </div>
 
-                  <div className="cx-toggle-row">
-                    <div className="cx-toggle-info">
-                      <b>{t(lang, 'settings.strategy.confirmRisky')}</b>
-                      <span>{t(lang, 'settings.strategy.confirmRiskySub')}</span>
+                  <div className="cx-divider" />
+
+                  <div className="cx-field">
+                    <label>{t(lang, 'perm.title')}</label>
+                    <div className="cx-seg-3">
+                      <button type="button" className={approvalMode === 'review' ? 'on' : ''} onClick={() => selectApprovalMode('review')}>
+                        {t(lang, 'perm.review')}
+                      </button>
+                      <button type="button" className={approvalMode === 'auto' ? 'on' : ''} onClick={() => selectApprovalMode('auto')}>
+                        {t(lang, 'perm.auto')}
+                      </button>
+                      <button type="button" className={approvalMode === 'turbo' ? 'on' : ''} onClick={() => selectApprovalMode('turbo')}>
+                        {t(lang, 'perm.turbo')}
+                      </button>
                     </div>
-                    <label className="cx-switch">
-                      <input type="checkbox" checked={confirmRisky} onChange={e => toggleConfirmRisky(e.target.checked)} />
-                      <span className="cx-switch-track" />
-                    </label>
+                    <span className="cx-field-hint">{t(lang, `perm.${approvalMode}Desc`)}</span>
                   </div>
                 </div>
               </section>

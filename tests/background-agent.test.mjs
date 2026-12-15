@@ -210,6 +210,38 @@ test('executeTool: denied, no channel, allowed, and confirmRisky=false', async (
   assert.equal(browserCalls.filter(c => c.fn === 'evaluate').length, 2);
 });
 
+test('approvalMode supports review, auto, and turbo tiers', async () => {
+  setConfig({});
+  browserCalls.length = 0;
+
+  // auto mode: routine browser_eval / POST HTTP / tab close run automatically, while high-risk upload & cookie values still require consent
+  assert.equal(await agent.assessRisk('browser_eval', { expression: '1' }, 1, 'auto'), null);
+  assert.equal(await agent.assessRisk('browser_tabs', { action: 'close', targetTabId: 3 }, 1, 'auto'), null);
+  assert.equal(await agent.assessRisk('probe_http', { method: 'POST', path: '/api' }, 1, 'auto'), null);
+  assert.ok((await agent.assessRisk('browser_upload', { files: ['C:/a.txt'] }, 1, 'auto')).reason);
+  assert.ok((await agent.assessRisk('page_storage', { storage: 'cookie', includeValues: true }, 1, 'auto')).reason);
+  assert.ok((await agent.assessRisk('probe_http', { path: 'http://127.0.0.1:8080/' }, 1, 'auto')).reason);
+
+  const autoEval = await agent.executeTool('browser_eval', { expression: '1' }, 1, { approvalMode: 'auto' });
+  assert.equal(autoEval.ok, true);
+  const autoUploadBlocked = await agent.executeTool('browser_upload', { files: ['C:/a.txt'] }, 1, { approvalMode: 'auto' });
+  assert.equal(autoUploadBlocked.ok, false);
+
+  // turbo mode: all tools auto-approve with zero confirmation prompts
+  assert.equal(await agent.assessRisk('browser_eval', { expression: '1' }, 1, 'turbo'), null);
+  assert.equal(await agent.assessRisk('browser_upload', { files: ['C:/a.txt'] }, 1, 'turbo'), null);
+  assert.equal(await agent.assessRisk('page_storage', { storage: 'cookie', includeValues: true }, 1, 'turbo'), null);
+  assert.equal(await agent.assessRisk('probe_http', { path: 'http://127.0.0.1:8080/' }, 1, 'turbo'), null);
+
+  let confirmCalled = false;
+  const turboEval = await agent.executeTool('browser_eval', { expression: '1' }, 1, {
+    approvalMode: 'turbo',
+    confirm: async () => { confirmCalled = true; return false; }
+  });
+  assert.equal(turboEval.ok, true);
+  assert.equal(confirmCalled, false);
+});
+
 test('executeTool rejects with AbortError when aborted while waiting for confirmation', async () => {
   setConfig({});
   const controller = new AbortController();

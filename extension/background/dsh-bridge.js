@@ -47,7 +47,12 @@
       dshProvider: typeof stored.dshProvider === 'string' ? stored.dshProvider.trim() : '',
       dshModel: typeof stored.dshModel === 'string' ? stored.dshModel.trim() : '',
       autoContext: stored.autoContext !== false,
-      confirmRisky: stored.confirmRisky !== false
+      confirmRisky: stored.confirmRisky !== false,
+      approvalMode: stored.approvalMode === 'turbo' || stored.confirmRisky === false
+        ? 'turbo'
+        : stored.approvalMode === 'auto'
+          ? 'auto'
+          : 'review'
     };
   }
 
@@ -193,7 +198,7 @@
     }
   }
 
-  async function runTracked({ tabId, messages, sessionId, emit, signal, confirm, confirmRisky }, track) {
+  async function runTracked({ tabId, messages, sessionId, emit, signal, confirm, confirmRisky, approvalMode }, track) {
     const config = await readConfig();
     const base = normalizeBase(config.dshUrl);
     const say = typeof emit === 'function' ? emit : () => { };
@@ -293,7 +298,8 @@
         const args = event.args && typeof event.args === 'object' ? event.args : {};
         say({ type: 'tool', id, name, args, step });
         const began = Date.now();
-        const result = await raceAbort(runTool(name, args, tabId, { signal, confirm, confirmRisky }), signal);
+        const effectiveMode = approvalMode || config.approvalMode;
+        const result = await raceAbort(runTool(name, args, tabId, { signal, confirm, confirmRisky, approvalMode: effectiveMode }), signal);
         if (signal && signal.aborted) throw abortError();
         const ok = !result || !result.error;
         say({

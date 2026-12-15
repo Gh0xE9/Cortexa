@@ -230,3 +230,23 @@ export const IconExternal = () => (
     <path d="M15 3h6v6M10 14L21 3" />
   </svg>
 );
+
+export const IconLock = () => (
+  <svg {...base}>
+    <rect x="5" y="11" width="14" height="10" rx="2" />
+    <path d="M8 11V7a4 4 0 0 1 8 0v4" />
+  </svg>
+);
+
+export const IconShield = () => (
+  <svg {...base}>
+    <path d="M12 3l7 3v5c0 4.5-3 8.2-7 10-4-1.8-7-5.5-7-10V6l7-3z" />
+  </svg>
+);
+
+export const IconShieldAlert = () => (
+  <svg {...base}>
+    <path d="M12 3l7 3v5c0 4.5-3 8.2-7 10-4-1.8-7-5.5-7-10V6l7-3z" />
+    <path d="M12 8.5v4M12 15.5h.01" />
+  </svg>
+);

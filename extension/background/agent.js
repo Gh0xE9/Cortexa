@@ -56,6 +56,7 @@
     dshToken: '',
     dshProvider: '',
     dshModel: '',
+    approvalMode: 'review',
     confirmRisky: true
   };
 
@@ -81,7 +82,14 @@
     config.dshUrl = String(config.dshUrl || '').trim().replace(/\/+$/, '') || DEFAULT_CONFIG.dshUrl;
     config.dshToken = typeof config.dshToken === 'string' ? config.dshToken : '';
     config.systemPrompt = typeof config.systemPrompt === 'string' ? config.systemPrompt : '';
-    config.confirmRisky = config.confirmRisky !== false;
+    const rawMode = config.approvalMode;
+    if (rawMode === 'review' || rawMode === 'auto' || rawMode === 'turbo') {
+      config.approvalMode = rawMode;
+      config.confirmRisky = rawMode !== 'turbo';
+    } else {
+      config.confirmRisky = config.confirmRisky !== false;
+      config.approvalMode = config.confirmRisky ? 'review' : 'turbo';
+    }
     return config;
   }
 
@@ -128,7 +136,18 @@
     next.streaming = next.streaming !== false;
     next.enabled = next.enabled !== false;
     next.autoContext = next.autoContext !== false;
-    next.confirmRisky = next.confirmRisky !== false;
+    if (patch && (patch.approvalMode === 'review' || patch.approvalMode === 'auto' || patch.approvalMode === 'turbo')) {
+      next.approvalMode = patch.approvalMode;
+      next.confirmRisky = patch.approvalMode !== 'turbo';
+    } else if (patch && typeof patch.confirmRisky === 'boolean') {
+      next.confirmRisky = patch.confirmRisky;
+      next.approvalMode = patch.confirmRisky ? (current.approvalMode === 'auto' ? 'auto' : 'review') : 'turbo';
+    } else {
+      next.approvalMode = ['review', 'auto', 'turbo'].includes(next.approvalMode)
+        ? next.approvalMode
+        : (next.confirmRisky === false ? 'turbo' : 'review');
+      next.confirmRisky = next.approvalMode !== 'turbo';
+    }
     next.provider = providers()[next.provider] ? next.provider : 'custom';
     await chrome.storage.local.set({ [CONFIG_KEY]: next });
     return next;
@@ -807,17 +826,20 @@
     return params;
   }
 
-  async function assessRisk(name, args, tabId) {
+  async function assessRisk(name, args, tabId, mode = 'review') {
+    if (mode === 'turbo') return null;
+    const autoMode = mode === 'auto';
     const params = normalizeParams(args, tabId);
     switch (name) {
       case 'browser_eval':
+        if (autoMode) return null;
         return { reason: L('在页面主世界执行任意 JavaScript', 'Run arbitrary JavaScript in the page') };
       case 'browser_upload': {
         const files = Array.isArray(params.files) ? params.files.map(String).join(', ').slice(0, 300) : '';
         return { reason: L(`把本地文件上传到页面：${files}`, `Upload local files to the page: ${files}`) };
       }
       case 'browser_tabs':
-        if (params.action === 'close') {
+        if (!autoMode && params.action === 'close') {
           return { reason: L(`关闭标签页 ${params.targetTabId}`, `Close tab ${params.targetTabId}`) };
         }
         return null;
@@ -833,11 +855,11 @@
         try { resolved = await resolveProbeUrl(params); } catch (_) { resolved = null; }
         let target = null;
         try { target = resolved && resolved.url ? new URL(resolved.url) : null; } catch (_) { target = null; }
-        if (method !== 'GET' && method !== 'HEAD') reasons.push(L(`使用 ${method} 方法`, `uses ${method}`));
+        if (!autoMode && method !== 'GET' && method !== 'HEAD') reasons.push(L(`使用 ${method} 方法`, `uses ${method}`));
         if (!target) {
-          reasons.push(L('目标地址无法解析', 'target URL could not be resolved'));
+          if (!autoMode) reasons.push(L('目标地址无法解析', 'target URL could not be resolved'));
         } else {
-          if (!resolved.tabOrigin || target.origin !== resolved.tabOrigin) reasons.push(L(`跨源访问 ${target.origin}`, `cross-origin request to ${target.origin}`));
+          if (!autoMode && (!resolved.tabOrigin || target.origin !== resolved.tabOrigin)) reasons.push(L(`跨源访问 ${target.origin}`, `cross-origin request to ${target.origin}`));
           if (isPrivateHost(target.hostname)) reasons.push(L(`访问本机或内网地址 ${target.hostname}`, `targets a loopback/private host ${target.hostname}`));
         }
         if (params.cookies && typeof params.cookies === 'object' && Object.keys(params.cookies).length) {
@@ -862,12 +884,21 @@
     const options = ctx || {};
     const signal = options.signal;
     if (signal && signal.aborted) throw abortError();
-    let confirmRisky = options.confirmRisky;
-    if (confirmRisky === undefined) {
-      try { confirmRisky = (await readConfig()).confirmRisky; } catch (_) { confirmRisky = true; }
+    let approvalMode = options.approvalMode;
+    if (!approvalMode) {
+      if (options.confirmRisky === false) {
+        approvalMode = 'turbo';
+      } else {
+        try {
+          const cfg = await readConfig();
+          approvalMode = options.confirmRisky === true && cfg.approvalMode === 'turbo' ? 'review' : cfg.approvalMode;
+        } catch (_) {
+          approvalMode = 'review';
+        }
+      }
     }
-    if (confirmRisky !== false && TOOL_MAP.has(name)) {
-      const risk = await assessRisk(name, args, tabId);
+    if (approvalMode !== 'turbo' && TOOL_MAP.has(name)) {
+      const risk = await assessRisk(name, args, tabId, approvalMode);
       if (risk && risk.reason) {
         if (typeof options.confirm !== 'function') {
           return { ok: false, denied: true, error: L('高风险操作需要用户确认，但侧边栏未连接', 'This risky action needs user confirmation, but the side panel is not connected') };
@@ -1222,7 +1253,8 @@
     const toolContext = {
       signal,
       confirm: options.confirm,
-      confirmRisky: options.confirmRisky !== undefined ? options.confirmRisky : config.confirmRisky
+      confirmRisky: options.confirmRisky !== undefined ? options.confirmRisky : config.confirmRisky,
+      approvalMode: options.approvalMode || config.approvalMode
     };
     let answer = '';
     let usage = null;
@@ -1733,12 +1765,12 @@
   async function runConversation({ tabId, messages, sessionId, signal, emit, confirm }) {
     const config = await readConfig();
     if (config.backend === 'dsh' && self.MAPUS_DSH) {
-      return await self.MAPUS_DSH.run({ tabId, messages, sessionId, emit, signal, confirm, confirmRisky: config.confirmRisky });
+      return await self.MAPUS_DSH.run({ tabId, messages, sessionId, emit, signal, confirm, confirmRisky: config.confirmRisky, approvalMode: config.approvalMode });
     }
     if (config.backend === 'dsh' && !self.MAPUS_DSH) {
       throw new Error(L('Cortexa Bridge 本地桥接模块未加载，请重新加载扩展', 'The Cortexa Bridge module is not loaded; reload the extension'));
     }
-    return await converse({ tabId, messages, signal, emit, confirm, confirmRisky: config.confirmRisky });
+    return await converse({ tabId, messages, signal, emit, confirm, confirmRisky: config.confirmRisky, approvalMode: config.approvalMode });
   }
 
   let confirmSeq = 0;

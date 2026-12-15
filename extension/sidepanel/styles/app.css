@@ -1306,6 +1306,63 @@
 .cx-menu-item span { font-size: 11px; color: var(--ink-3); font-family: var(--font-mono); }
 .cx-menu-sep { height: 1px; background: var(--border); margin: 4px 0; }
 
+/* Permission Popover (Review / Auto / Turbo) */
+.cx-perm-pill.turbo {
+  color: var(--ink);
+  border-color: var(--border-strong);
+}
+.cx-perm-menu {
+  left: auto;
+  right: 0;
+  width: 276px;
+  transform-origin: bottom right;
+}
+.cx-perm-item {
+  width: 100%;
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  padding: 8px 9px;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  text-align: left;
+  transition: background 0.1s ease;
+}
+.cx-perm-item:hover { background: var(--surface); }
+.cx-perm-item.active { background: var(--surface-2); }
+.cx-perm-icon {
+  width: 16px;
+  height: 16px;
+  margin-top: 2px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--ink-2);
+  flex-shrink: 0;
+}
+.cx-perm-icon svg { width: 15px; height: 15px; }
+.cx-perm-body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.cx-perm-body b { font-size: 12.5px; font-weight: 550; color: var(--ink); }
+.cx-perm-body span { font-size: 11px; line-height: 1.4; color: var(--ink-3); }
+.cx-perm-check {
+  width: 15px;
+  height: 15px;
+  margin-top: 2px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--brand);
+  flex-shrink: 0;
+}
+.cx-perm-check svg { width: 14px; height: 14px; }
+
 /* ---------- Threads Slide-Over Drawer ---------- */
 .cx-drawer-wrap { position: absolute; inset: 0; z-index: 40; pointer-events: none; }
 .cx-drawer-wrap[data-open="1"] { pointer-events: auto; }

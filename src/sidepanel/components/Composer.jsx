@@ -1,17 +1,27 @@
 import { useEffect, useRef, useState } from 'react';
 import { textOf } from '../store.js';
 import { providerLabel, t } from '../i18n.js';
-import { isMac, visibleBridgeProviders } from '../util.js';
+import { visibleBridgeProviders } from '../util.js';
 import {
   IconAlert,
   IconArrowUp,
   IconCaretDown,
+  IconCheck,
   IconClose,
   IconGlobe,
+  IconLock,
   IconPriority,
   IconQueue,
+  IconShield,
+  IconShieldAlert,
   IconStop
 } from './icons.jsx';
+
+const PERM_MODES = [
+  { id: 'review', labelKey: 'perm.review', descKey: 'perm.reviewDesc', icon: IconLock },
+  { id: 'auto', labelKey: 'perm.auto', descKey: 'perm.autoDesc', icon: IconShield },
+  { id: 'turbo', labelKey: 'perm.turbo', descKey: 'perm.turboDesc', icon: IconShieldAlert }
+];
 
 const bridgeCache = new Map();
 const BRIDGE_CACHE_MS = 30000;
@@ -57,6 +67,7 @@ function ConfirmTray({ confirms, lang, store }) {
 export default function Composer({ state, store, draft, onDraftConsumed }) {
   const [text, setText] = useState('');
   const [menu, setMenu] = useState(false);
+  const [permMenu, setPermMenu] = useState(false);
   const [bridgeProviders, setBridgeProviders] = useState([]);
   const inputRef = useRef(null);
   const wrapRef = useRef(null);
@@ -64,12 +75,18 @@ export default function Composer({ state, store, draft, onDraftConsumed }) {
   const lang = state.lang;
   const config = state.config || {};
   const contextOn = config.autoContext !== false;
+  const approvalMode = config.approvalMode === 'turbo' || config.confirmRisky === false
+    ? 'turbo'
+    : config.approvalMode === 'auto'
+      ? 'auto'
+      : 'review';
+  const activePerm = PERM_MODES.find(m => m.id === approvalMode) || PERM_MODES[0];
+  const PermIcon = activePerm.icon;
   const profiles = state.profiles || [];
   const providers = store.providerList();
   const queue = state.queue || [];
   const confirms = state.confirms || [];
   const hasText = Boolean(text.trim());
-  const mac = isMac();
 
   useEffect(() => {
     if (!draft) return;
@@ -92,42 +109,54 @@ export default function Composer({ state, store, draft, onDraftConsumed }) {
   }, [text]);
 
   useEffect(() => {
-    if (!menu) return undefined;
+    if (!menu && !permMenu) return undefined;
     let alive = true;
     const onDown = event => {
-      if (wrapRef.current && !wrapRef.current.contains(event.target)) setMenu(false);
+      if (wrapRef.current && !wrapRef.current.contains(event.target)) {
+        setMenu(false);
+        setPermMenu(false);
+      }
     };
     const onKey = event => {
       if (event.key === 'Escape') {
         setMenu(false);
+        setPermMenu(false);
         if (inputRef.current) inputRef.current.focus();
       }
     };
     document.addEventListener('mousedown', onDown);
     document.addEventListener('keydown', onKey);
 
-    const url = config.dshUrl;
-    if (url) {
-      const cached = bridgeCache.get(url);
-      if (cached) setBridgeProviders(cached.list);
-      if (!cached || Date.now() - cached.at > BRIDGE_CACHE_MS) {
-        store.listDshModels({ backend: 'dsh', dshUrl: url }).then(res => {
-          const list = res && res.ok ? visibleBridgeProviders(res.providers) : [];
-          bridgeCache.set(url, { list, at: Date.now() });
-          if (alive) setBridgeProviders(list);
-        }).catch(() => {
-          if (alive) setBridgeProviders([]);
-        });
+    if (menu) {
+      const url = config.dshUrl;
+      if (url) {
+        const cached = bridgeCache.get(url);
+        if (cached) setBridgeProviders(cached.list);
+        if (!cached || Date.now() - cached.at > BRIDGE_CACHE_MS) {
+          store.listDshModels({ backend: 'dsh', dshUrl: url }).then(res => {
+            const list = res && res.ok ? visibleBridgeProviders(res.providers) : [];
+            bridgeCache.set(url, { list, at: Date.now() });
+            if (alive) setBridgeProviders(list);
+          }).catch(() => {
+            if (alive) setBridgeProviders([]);
+          });
+        }
+      } else {
+        setBridgeProviders([]);
       }
-    } else {
-      setBridgeProviders([]);
     }
     return () => {
       alive = false;
       document.removeEventListener('mousedown', onDown);
       document.removeEventListener('keydown', onKey);
     };
-  }, [menu, config.dshUrl, store]);
+  }, [menu, permMenu, config.dshUrl, store]);
+
+  const selectPermMode = async mode => {
+    setPermMenu(false);
+    const ok = await store.patchConfig({ approvalMode: mode, confirmRisky: mode !== 'turbo' });
+    if (ok) store.notify(t(lang, 'toast.permSet', { mode: t(lang, `perm.${mode}`) }));
+  };
 
   const submitQueueOrSend = () => {
     const value = text.trim();
@@ -170,7 +199,6 @@ export default function Composer({ state, store, draft, onDraftConsumed }) {
     : config.backend === 'dsh'
       ? bridgeLabel
       : (activeProfile ? activeProfile.name : (ready ? config.model : t(lang, 'composer.configureModel')));
-  const cutInKbd = t(lang, mac ? 'kbd.cutInMac' : 'kbd.cutIn');
 
   return (
     <div className="cx-foot">
@@ -227,51 +255,38 @@ export default function Composer({ state, store, draft, onDraftConsumed }) {
         </div>
       ) : null}
 
-      <div className="cx-status-bar">
-        {state.error ? (
-          <span className="cx-error-inline" title={state.error}>{state.error}</span>
-        ) : state.streaming ? (
-          <span className="cx-thinking">
-            <span className="cx-spinner" />
-            <span className="cx-shimmer-text">
-              {step && step.harness
-                ? t(lang, 'composer.thinking.harness')
-                : step
-                  ? t(lang, 'composer.thinking.step', { index: step.index, total: step.total })
-                  : t(lang, 'composer.thinking.connecting')}
+      {(state.error || state.streaming || exhausted || !ready) ? (
+        <div className="cx-status-bar">
+          {state.error ? (
+            <span className="cx-error-inline" title={state.error}>{state.error}</span>
+          ) : state.streaming ? (
+            <span className="cx-thinking">
+              <span className="cx-spinner" />
+              <span className="cx-shimmer-text">
+                {step && step.harness
+                  ? t(lang, 'composer.thinking.harness')
+                  : step
+                    ? t(lang, 'composer.thinking.step', { index: step.index, total: step.total })
+                    : t(lang, 'composer.thinking.connecting')}
+              </span>
             </span>
-          </span>
-        ) : exhausted ? (
-          <span className="cx-status-text">
-            {t(lang, 'composer.exhausted', { budget: exhausted.budget })}
-            <button type="button" className="cx-link-btn strong" onClick={() => store.continueRun()}>
-              {t(lang, 'composer.continue')}
-            </button>
-          </span>
-        ) : ready ? (
-          <span className="cx-hints">
-            <kbd className="cx-kbd">Enter</kbd>
-            <span>{t(lang, 'composer.hint.send')}</span>
-            <kbd className="cx-kbd">Shift+Enter</kbd>
-            <span>{t(lang, 'composer.hint.newline')}</span>
-          </span>
-        ) : (
-          <span className="cx-status-text">
-            {t(lang, 'composer.notConfigured')}
-            <button type="button" className="cx-link-btn strong" onClick={() => store.openSettingsTab()}>
-              {t(lang, 'composer.goSettings')}
-            </button>
-          </span>
-        )}
-        {state.streaming ? (
-          <span className="cx-hints cx-hints-secondary">
-            <kbd className="cx-kbd">Enter</kbd>
-            <span>{t(lang, 'composer.hint.queue')}</span>
-            <kbd className="cx-kbd">{cutInKbd}</kbd>
-            <span>{t(lang, 'composer.hint.cutIn')}</span>
-          </span>
-        ) : null}
-      </div>
+          ) : exhausted ? (
+            <span className="cx-status-text">
+              {t(lang, 'composer.exhausted', { budget: exhausted.budget })}
+              <button type="button" className="cx-link-btn strong" onClick={() => store.continueRun()}>
+                {t(lang, 'composer.continue')}
+              </button>
+            </span>
+          ) : (
+            <span className="cx-status-text">
+              {t(lang, 'composer.notConfigured')}
+              <button type="button" className="cx-link-btn strong" onClick={() => store.openSettingsTab()}>
+                {t(lang, 'composer.goSettings')}
+              </button>
+            </span>
+          )}
+        </div>
+      ) : null}
 
       <div className={`cx-composer${state.streaming ? ' is-streaming' : ''}`} ref={wrapRef}>
         <textarea
@@ -317,7 +332,7 @@ export default function Composer({ state, store, draft, onDraftConsumed }) {
             <button
               type="button"
               className="cx-pill"
-              onClick={() => setMenu(v => !v)}
+              onClick={() => { setPermMenu(false); setMenu(v => !v); }}
               title={t(lang, 'composer.switchModelTip')}
               aria-haspopup="menu"
               aria-expanded={menu}
@@ -420,6 +435,47 @@ export default function Composer({ state, store, draft, onDraftConsumed }) {
           </button>
 
           <span className="cx-spacer" />
+
+          <div className="cx-menu-wrap">
+            <button
+              type="button"
+              className={`cx-pill cx-perm-pill${approvalMode === 'turbo' ? ' turbo' : ''}`}
+              onClick={() => { setMenu(false); setPermMenu(v => !v); }}
+              title={t(lang, 'perm.tip')}
+              aria-haspopup="menu"
+              aria-expanded={permMenu}
+            >
+              <PermIcon />
+              <span>{t(lang, activePerm.labelKey)}</span>
+              <IconCaretDown />
+            </button>
+            {permMenu ? (
+              <div className="cx-menu cx-perm-menu" role="menu">
+                <div className="cx-menu-title">{t(lang, 'perm.title')}</div>
+                {PERM_MODES.map(item => {
+                  const Icon = item.icon;
+                  const active = approvalMode === item.id;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      role="menuitemradio"
+                      aria-checked={active}
+                      className={`cx-perm-item${active ? ' active' : ''}`}
+                      onClick={() => selectPermMode(item.id)}
+                    >
+                      <span className="cx-perm-icon"><Icon /></span>
+                      <span className="cx-perm-body">
+                        <b>{t(lang, item.labelKey)}</b>
+                        <span>{t(lang, item.descKey)}</span>
+                      </span>
+                      {active ? <span className="cx-perm-check"><IconCheck /></span> : null}
+                    </button>
+                  );
+                })}
+              </div>
+            ) : null}
+          </div>
 
           {state.streaming && hasText ? (
             <>
