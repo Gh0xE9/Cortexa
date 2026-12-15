@@ -191,21 +191,21 @@
 }
 
 .cx-empty-mark {
-  width: 50px;
-  height: 50px;
-  border-radius: 15px;
-  background: var(--bg-elevated);
-  border: 1px solid var(--border-strong);
-  box-shadow: var(--shadow-md), var(--top-highlight);
+  width: 58px;
+  height: 58px;
+  background: transparent;
+  border: none;
+  box-shadow: none;
   display: flex;
   align-items: center;
   justify-content: center;
-  margin-bottom: 15px;
+  margin-bottom: 14px;
 }
-.cx-empty-mark img {
-  width: 28px;
-  height: 28px;
-  object-fit: contain;
+.cx-hero-logo {
+  width: 54px;
+  height: 54px;
+  overflow: visible;
+  display: block;
 }
 
 .cx-empty-title {
