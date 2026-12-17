@@ -10,7 +10,7 @@ Read any webpage, extract structured tables, click elements, fill forms, switch 
 
 **English** | [简体中文](README.zh-CN.md)
 
-[![Version](https://img.shields.io/badge/version-0.0.2-111827?style=flat-square)](https://github.com/Gh0xE9/Cortexa/releases)
+[![Version](https://img.shields.io/badge/version-0.0.3-111827?style=flat-square)](https://github.com/Gh0xE9/Cortexa/releases)
 [![Chrome](https://img.shields.io/badge/Chrome-%E2%89%A5%20120-2563EB?style=flat-square)](https://developer.chrome.com/docs/extensions/reference/api/sidePanel)
 [![Manifest](https://img.shields.io/badge/Manifest-V3-059669?style=flat-square)](extension/manifest.json)
 [![License](https://img.shields.io/badge/License-MIT-4F46E5?style=flat-square)](LICENSE)
@@ -68,7 +68,7 @@ Manage local Ollama / LM Studio / vLLM endpoints, cloud APIs, autonomous step bu
 ## Quick Start
 
 ### Option 1: Install from GitHub Releases (Recommended)
-1. Download `cortexa-0.0.2.zip` from [GitHub Releases](https://github.com/Gh0xE9/Cortexa/releases) and unzip it.
+1. Download `cortexa-0.0.3.zip` from [GitHub Releases](https://github.com/Gh0xE9/Cortexa/releases) and unzip it.
 2. Open `chrome://extensions` in Chrome and enable **Developer mode** (top right).
 3. Click **Load unpacked** and select the extracted folder.
 4. Click the **Cortexa** icon in Chrome's toolbar to open the side panel, click the gear icon to add your model or local bridge, and start automating.
@@ -107,7 +107,7 @@ Connect Cortexa to your existing local AI CLI tools with zero npm dependencies:
 - **Grok (xAI)** via `XAI_API_KEY`
 - **DeepSeek** via `DEEPSEEK_API_KEY`
 
-Open **Settings -> Models & Endpoints -> Local Bridge**, download `cortexa-bridge-0.0.2.zip` (or copy the built-in **Auto-Setup Prompt** directly into Claude Code / Codex / Cursor), and paste the printed Bridge URL and Token back into Cortexa.
+Open **Settings -> Models & Endpoints -> Local Bridge**, download `cortexa-bridge-0.0.3.zip` (or copy the built-in **Auto-Setup Prompt** directly into Claude Code / Codex / Cursor), and paste the printed Bridge URL and Token back into Cortexa.
 
 Or run it manually from source:
 

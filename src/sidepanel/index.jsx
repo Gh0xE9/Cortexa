@@ -7,7 +7,10 @@ if (rootEl) {
   const settingsPage = new URLSearchParams(location.search).get('mode') === 'settings';
   const store = new AgentStore();
   store.init({ settingsPage });
-  const flush = () => { if (store.saveTimer) store.flush(); };
+  const flush = () => {
+    if (store.saveTimer) store.flush();
+    if (store.state && store.state.picking) store.stopPicker();
+  };
   window.addEventListener('pagehide', flush);
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'hidden') flush();

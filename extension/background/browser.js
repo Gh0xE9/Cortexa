@@ -16,8 +16,10 @@
   const sessions = new Map();
   // run token -> Set(tabId) touched by that run
   const runTouches = new Map();
+  const lastCursorLabel = new Map();
   let runSeq = 0;
   let listenersReady = false;
+  let navListenerReady = false;
 
   const now = () => Date.now();
   const sleep = ms => new Promise(resolve => setTimeout(resolve, Math.max(0, ms)));
@@ -67,12 +69,68 @@
     return token;
   }
 
+  function canOverlay() {
+    return typeof chrome !== 'undefined' &&
+      chrome.scripting &&
+      typeof chrome.scripting.executeScript === 'function' &&
+      self.MAPUS_PAGEFN &&
+      typeof self.MAPUS_PAGEFN.cursorControl === 'function';
+  }
+
+  function ensureNavListener() {
+    if (navListenerReady) return;
+    if (typeof chrome === 'undefined' || !chrome.tabs || !chrome.tabs.onUpdated || typeof chrome.tabs.onUpdated.addListener !== 'function') return;
+    navListenerReady = true;
+    chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
+      if (changeInfo.status !== 'complete') return;
+      if (!tabInUse(tabId)) return;
+      if (tab && isInternal(tab.url)) return;
+      const label = lastCursorLabel.get(tabId) || '';
+      cursor(tabId, { action: 'label', label }).catch(() => { });
+    });
+  }
+
+  async function cursor(tabId, payload) {
+    if (!canOverlay()) return false;
+    const id = Number(tabId);
+    if (!Number.isFinite(id)) return false;
+    const data = payload || {};
+    try {
+      if (data.action === 'hide') {
+        if (!data.keepState) lastCursorLabel.delete(id);
+      } else {
+        const url = await tabUrl(id);
+        if (isInternal(url)) return false;
+        ensureNavListener();
+        touch(id);
+        if (typeof data.label === 'string' && data.label) lastCursorLabel.set(id, data.label);
+      }
+      await chrome.scripting.executeScript({
+        target: { tabId: id },
+        world: 'ISOLATED',
+        func: self.MAPUS_PAGEFN.cursorControl,
+        args: [data]
+      });
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  function boxRect(box) {
+    if (!box || !Number.isFinite(box.width) || !Number.isFinite(box.height)) return undefined;
+    const left = Number.isFinite(box.left) ? box.left : (box.x - box.width / 2);
+    const top = Number.isFinite(box.top) ? box.top : (box.y - box.height / 2);
+    return { x: left, y: top, width: box.width, height: box.height };
+  }
+
   function endRun(token) {
     const touched = runTouches.get(token);
     runTouches.delete(token);
     if (!touched) return;
     for (const tabId of touched) {
       if (tabInUse(tabId)) continue;
+      cursor(tabId, { action: 'hide' }).catch(() => { });
       const state = sessions.get(tabId);
       if (!state) continue;
       if (state.idleTimer) clearTimeout(state.idleTimer);
@@ -385,6 +443,7 @@
       try { nodes = doc.querySelectorAll(SEL); } catch (e) { return; }
       for (var i = 0; i < nodes.length && out.length < MAX; i++) {
         var el = nodes[i];
+        if (el.closest && el.closest('[data-cortexa-ignore]')) continue;
         var rect = el.getBoundingClientRect();
         var style = null;
         try { style = doc.defaultView.getComputedStyle(el); } catch (e) { style = null; }
@@ -434,6 +493,7 @@
 
   async function snapshot(tabId, limit) {
     await guardPage(tabId);
+    await cursor(tabId, { action: 'scan', label: L('正在查看页面 DOM', 'Inspecting DOM') });
     const max = Math.max(1, Math.min(REF_MAX, Number(limit) || 120));
     const data = await evaluate(tabId, SNAPSHOT_SOURCE.replace('__MAX__', String(max)), { timeout: 8000 });
     const state = await attach(Number(tabId));
@@ -544,6 +604,8 @@
       return {
         x: ox + rect.left + rect.width / 2,
         y: oy + rect.top + rect.height / 2,
+        left: ox + rect.left,
+        top: oy + rect.top,
         width: rect.width,
         height: rect.height,
         tag: el.tagName.toLowerCase(),
@@ -571,6 +633,16 @@
     const opts = options || {};
     const box = await locate(tabId, target);
     if (box.disabled) throw new Error(L('元素处于 disabled 状态，点击不会生效：', 'Element is disabled; clicking has no effect: ') + box.selector);
+    const clickAction = opts.button === 'right' ? 'rightclick' : (opts.clickCount === 2 ? 'dblclick' : 'click');
+    if (opts._cursor !== false) {
+      const clickLabel = opts.button === 'right'
+        ? L('右键点击', 'Right click')
+        : (opts.clickCount === 2 ? L('双击元素', 'Double click') : L('点击元素', 'Clicking'));
+      if (await cursor(tabId, { action: 'move', x: box.x, y: box.y, rect: boxRect(box), label: clickLabel })) {
+        await sleep(160);
+      }
+      await cursor(tabId, { action: clickAction, x: box.x, y: box.y, rect: boxRect(box), label: clickLabel });
+    }
     await send(tabId, 'Input.dispatchMouseEvent', { type: 'mouseMoved', x: box.x, y: box.y, button: 'none', buttons: 0 });
     await sleep(20);
     await send(tabId, 'Input.dispatchMouseEvent', {
@@ -709,7 +781,12 @@
     if (!target) throw new Error(L('必须给 selector 或 ref', 'A selector or ref is required'));
     const box = await locate(tabId, target);
     if (box.disabled) throw new Error(L('元素处于 disabled 状态', 'Element is disabled'));
-    await click(tabId, target, { waitForNavigation: false, settleMs: 60 });
+    const typeLabel = L('正在输入内容', 'Typing');
+    if (await cursor(tabId, { action: 'move', x: box.x, y: box.y, rect: boxRect(box), label: typeLabel })) {
+      await sleep(150);
+    }
+    await cursor(tabId, { action: 'click', x: box.x, y: box.y, rect: boxRect(box), label: typeLabel });
+    await click(tabId, target, { waitForNavigation: false, settleMs: 60, _cursor: false });
     if (params.clear === true) {
       await evaluate(tabId, `(function(){
         var hit = ${box.finder};
@@ -745,6 +822,8 @@
     if (params.ref || params.selector) {
       const target = params.ref || params.selector;
       await click(tabId, target, { waitForNavigation: false, settleMs: 50 });
+    } else {
+      await cursor(tabId, { action: 'label', label: L(`按键 ${clip(value, 18)}`, `Key ${clip(value, 18)}`) });
     }
     await pressKey(tabId, main, modifiers);
     await sleep(Number(params.settleMs) || 120);
@@ -754,6 +833,9 @@
   async function hover(tabId, target) {
     await guardPage(tabId);
     const box = await locate(tabId, target);
+    if (await cursor(tabId, { action: 'move', x: box.x, y: box.y, rect: boxRect(box), label: L('悬停元素', 'Hovering') })) {
+      await sleep(140);
+    }
     await send(tabId, 'Input.dispatchMouseEvent', { type: 'mouseMoved', x: box.x, y: box.y, button: 'none', buttons: 0 });
     await sleep(200);
     return { ok: true, hovered: box.selector, tag: box.tag };
@@ -763,8 +845,10 @@
     await guardPage(tabId);
     if (params.selector || params.ref) {
       const box = await locate(tabId, params.ref || params.selector);
+      await cursor(tabId, { action: 'scroll', x: box.x, y: box.y, rect: boxRect(box), label: L('滚动到元素', 'Scrolling to element') });
       return { ok: true, scrolledTo: box.selector };
     }
+    await cursor(tabId, { action: 'scroll', label: L('正在滚动页面', 'Scrolling') });
     if (params.to === 'top' || params.to === 'bottom') {
       const result = await evaluate(tabId, `(function(){
         var top = ${params.to === 'top' ? '0' : 'document.documentElement.scrollHeight'};
@@ -791,6 +875,9 @@
     if (!params.selector && !params.ref) throw new Error(L('必须给 selector 或 ref', 'A selector or ref is required'));
     const selector = params.ref || params.selector;
     const box = await locate(tabId, selector);
+    if (await cursor(tabId, { action: 'move', x: box.x, y: box.y, rect: boxRect(box), label: L('选择选项', 'Selecting option') })) {
+      await sleep(130);
+    }
     const wanted = String(params.value === undefined ? '' : params.value);
     const result = await evaluate(tabId, `(function(){
       var hit = ${box.finder};
@@ -996,7 +1083,17 @@
         clip: { x: 0, y: 0, width, height, scale: 1 }
       };
     }
-    const result = await send(tabId, 'Page.captureScreenshot', request);
+    const numTabId = Number(tabId);
+    const savedLabel = lastCursorLabel.get(numTabId) || '';
+    await cursor(tabId, { action: 'hide', immediate: true, keepState: true });
+    let result;
+    try {
+      result = await send(tabId, 'Page.captureScreenshot', request);
+    } finally {
+      if (tabInUse(numTabId)) {
+        cursor(tabId, { action: 'label', label: savedLabel || L('正在查看页面', 'Inspecting page') }).catch(() => { });
+      }
+    }
     const data = (result && result.data) || '';
     if (!data) throw new Error(L('截图失败，页面可能还未渲染', 'Screenshot failed; the page may not have rendered yet'));
     if (!fullPage) {
@@ -1183,6 +1280,7 @@
       clearTimeout(state.idleTimer);
       state.idleTimer = null;
     }
+    cursor(id, { action: 'hide', immediate: true }).catch(() => { });
     try {
       await chrome.debugger.detach({ tabId: id });
     } catch (error) {
@@ -1209,6 +1307,7 @@
     releaseAll,
     beginRun,
     endRun,
+    cursor,
     send,
     evaluate,
     snapshot,

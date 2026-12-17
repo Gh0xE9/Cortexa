@@ -10,7 +10,7 @@
 
 [English](README.md) | **简体中文**
 
-[![Version](https://img.shields.io/badge/version-0.0.2-111827?style=flat-square)](https://github.com/Gh0xE9/Cortexa/releases)
+[![Version](https://img.shields.io/badge/version-0.0.3-111827?style=flat-square)](https://github.com/Gh0xE9/Cortexa/releases)
 [![Chrome](https://img.shields.io/badge/Chrome-%E2%89%A5%20120-2563EB?style=flat-square)](https://developer.chrome.com/docs/extensions/reference/api/sidePanel)
 [![Manifest](https://img.shields.io/badge/Manifest-V3-059669?style=flat-square)](extension/manifest.json)
 [![License](https://img.shields.io/badge/License-MIT-4F46E5?style=flat-square)](LICENSE)
@@ -68,7 +68,7 @@
 ## 快速开始
 
 ### 方式一：从 GitHub Releases 直接安装（推荐）
-1. 前往 [GitHub Releases](https://github.com/Gh0xE9/Cortexa/releases) 下载 `cortexa-0.0.2.zip` 并解压。
+1. 前往 [GitHub Releases](https://github.com/Gh0xE9/Cortexa/releases) 下载 `cortexa-0.0.3.zip` 并解压。
 2. 在 Chrome 地址栏打开 `chrome://extensions`，打开右上角 **开发者模式**。
 3. 点击 **加载已解压的扩展程序**，选择解压后的目录。
 4. 点击浏览器右上角 **Cortexa** 图标打开侧边栏，点击齿轮进入设置页配置模型或本地桥接即可使用。
@@ -107,7 +107,7 @@ npm run pack:min
 - **Grok (xAI)**（通过 `XAI_API_KEY`）
 - **DeepSeek**（通过 `DEEPSEEK_API_KEY`）
 
-打开 **设置 -> 模型与接口 -> 本地桥接**，下载 `cortexa-bridge-0.0.2.zip` 或直接复制页面里的**一键自动配置提示词**发给 Claude Code / Codex / Cursor，随后将返回的桥地址与 Token 填入即可。
+打开 **设置 -> 模型与接口 -> 本地桥接**，下载 `cortexa-bridge-0.0.3.zip` 或直接复制页面里的**一键自动配置提示词**发给 Claude Code / Codex / Cursor，随后将返回的桥地址与 Token 填入即可。
 
 也可以在仓库内直接启动：
 

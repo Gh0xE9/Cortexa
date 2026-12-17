@@ -5,6 +5,45 @@ export const textOf = parts => (Array.isArray(parts) ? parts : [])
   .map(part => (part && part.type === 'text' ? part.text : ''))
   .join('');
 
+export const elementOf = parts => {
+  const found = (Array.isArray(parts) ? parts : []).find(part => part && part.type === 'element' && part.element);
+  return found ? found.element : null;
+};
+
+export const elementSummary = el => {
+  if (!el || typeof el !== 'object') return '';
+  if (el.id) return `#${el.id}`;
+  const raw = String(el.text || el.ariaLabel || el.placeholder || '').replace(/\s+/g, ' ').trim();
+  if (raw) return `"${raw.slice(0, 24)}${raw.length > 24 ? '…' : ''}"`;
+  if (Array.isArray(el.classes) && el.classes.length) return `.${el.classes[0]}`;
+  if (el.selector && el.selector !== el.tag) return el.selector;
+  return '';
+};
+
+export const formatElementContext = el => {
+  if (!el || typeof el !== 'object') return '';
+  const lines = ['[用户选中的网页元素]'];
+  if (el.tag) lines.push(`- 标签: <${el.tag}>`);
+  if (el.selector) lines.push(`- 选择器: ${el.selector}`);
+  if (Number.isInteger(el.frameIndex) && el.frameIndex >= 0) lines.push(`- 所在 iframe: iframe[${el.frameIndex}]`);
+  if (el.id) lines.push(`- id: #${el.id}`);
+  if (Array.isArray(el.classes) && el.classes.length) lines.push(`- class: ${el.classes.join(' ')}`);
+  if (el.text) lines.push(`- 文本: ${el.text}`);
+  if (el.ariaLabel) lines.push(`- aria-label: ${el.ariaLabel}`);
+  if (el.role) lines.push(`- role: ${el.role}`);
+  if (el.name) lines.push(`- name: ${el.name}`);
+  if (el.type) lines.push(`- type: ${el.type}`);
+  if (el.placeholder) lines.push(`- placeholder: ${el.placeholder}`);
+  if (el.value) lines.push(`- 当前值: ${el.value}`);
+  if (el.href) lines.push(`- href: ${el.href}`);
+  if (el.rect && (el.rect.width || el.rect.height)) {
+    lines.push(`- 位置与尺寸: x=${Math.round(el.rect.x)}, y=${Math.round(el.rect.y)}, ${Math.round(el.rect.width)}×${Math.round(el.rect.height)}`);
+  }
+  if (el.url) lines.push(`- 所在页面: ${el.url}`);
+  if (el.outerHTML) lines.push(`- HTML 片段: ${el.outerHTML}`);
+  return lines.join('\n');
+};
+
 const uid = prefix => `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
 
 const shotIdOf = preview => {
@@ -46,7 +85,9 @@ const initial = () => ({
   step: null,
   exhausted: null,
   collapse: 'auto',
-  toast: null
+  toast: null,
+  picking: false,
+  pickedElement: null
 });
 
 export class AgentStore {
@@ -131,7 +172,27 @@ export class AgentStore {
       this.windowId = win && typeof win.id === 'number' ? win.id : null;
     } catch (_) { this.windowId = null; }
     this.bindTabListeners();
+    this.bindPickerListener();
     await this.bootstrap();
+  }
+
+  bindPickerListener() {
+    if (this._pickerBound) return;
+    this._pickerBound = true;
+    try {
+      chrome.runtime.onMessage.addListener((message, sender) => {
+        if (!message || typeof message !== 'object') return;
+        const fromWin = sender && sender.tab && typeof sender.tab.windowId === 'number' ? sender.tab.windowId : null;
+        if (this.windowId !== null && fromWin !== null && fromWin !== this.windowId) return;
+        if (message.type === 'CORTEXA_ELEMENT_PICKED' && message.element) {
+          this._pickerTabId = null;
+          this.set({ picking: false, pickedElement: message.element });
+        } else if (message.type === 'CORTEXA_PICKER_CANCELLED') {
+          this._pickerTabId = null;
+          if (this.state.picking) this.set({ picking: false });
+        }
+      });
+    } catch (_) { }
   }
 
   bindStorageSync() {
@@ -253,10 +314,15 @@ export class AgentStore {
   }
 
   updateTab(tab) {
+    const prevTabId = this.tabId;
+    const prevUrl = this.state.tabUrl;
     const tabId = tab ? tab.id : null;
     const tabUrl = (tab && tab.url) || '';
     const host = hostOf(tabUrl);
     this.tabId = tabId;
+    if (this.state.picking && (tabId !== prevTabId || (prevUrl && tabUrl && tabUrl !== prevUrl))) {
+      this.stopPicker(prevTabId);
+    }
     this.set({
       tabId,
       tabUrl,
@@ -588,12 +654,42 @@ export class AgentStore {
     return this.port;
   }
 
+  async togglePicker() {
+    if (this.state.picking) {
+      await this.stopPicker();
+      return false;
+    }
+    const tabId = this.currentTabId();
+    const reply = await send({ to: 'agent', type: 'AGENT_PICKER_START', tabId });
+    if (!reply || !reply.ok) {
+      this.notify((reply && reply.error) || this.tr('toast.pickerErr'), 'error');
+      return false;
+    }
+    this._pickerTabId = reply.tabId || tabId;
+    this.set({ picking: true });
+    return true;
+  }
+
+  async stopPicker(tabId) {
+    const target = tabId !== undefined ? tabId : (this._pickerTabId || this.currentTabId());
+    this._pickerTabId = null;
+    if (this.state.picking) this.set({ picking: false });
+    await send({ to: 'agent', type: 'AGENT_PICKER_STOP', tabId: target }).catch(() => { });
+  }
+
+  clearPickedElement() {
+    if (this.state.pickedElement) this.set({ pickedElement: null });
+  }
+
   history() {
     const list = [];
     for (const message of this.state.messages) {
       const text = textOf(message.parts).trim();
       if (message.role === 'user') {
-        if (text) list.push({ role: 'user', content: text });
+        const el = elementOf(message.parts);
+        const ctx = el ? formatElementContext(el) : '';
+        const content = ctx ? (text ? `${ctx}\n\n${text}` : ctx) : text;
+        if (content) list.push({ role: 'user', content });
         continue;
       }
       const tools = (message.parts || [])
@@ -610,14 +706,15 @@ export class AgentStore {
     return this.send(this.tr('agent.continuePrompt'));
   }
 
-  enqueue(text) {
+  enqueue(text, picked) {
     const content = String(text || '').trim();
+    const element = picked !== undefined ? picked : this.state.pickedElement;
     if (!content) return false;
     if (!this.state.streaming && !this.state.queue.length) {
-      return this.send(content);
+      return this.send(content, element);
     }
-    const item = { id: uid('q'), text: content, ts: Date.now() };
-    this.set({ queue: this.state.queue.concat([item]) });
+    const item = { id: uid('q'), text: content, element: element || null, ts: Date.now() };
+    this.set({ queue: this.state.queue.concat([item]), ...(picked === undefined ? { pickedElement: null } : {}) });
     if (!this.state.streaming) this.drainQueue();
     return true;
   }
@@ -636,17 +733,20 @@ export class AgentStore {
       return false;
     }
     let text = '';
+    let element = null;
     if (isRawText) {
       text = String(idOrText || '').trim();
+      element = this.state.pickedElement;
     } else {
       const target = this.state.queue.find(item => item.id === idOrText);
       if (!target) return false;
       text = target.text;
+      element = target.element || null;
       this.set({ queue: this.state.queue.filter(item => item.id !== idOrText) });
     }
     if (!text) return false;
     if (this.state.streaming) this.abort();
-    return this.send(text);
+    return this.send(text, element);
   }
 
   drainQueue() {
@@ -654,27 +754,40 @@ export class AgentStore {
     if (!this.ready()) return false;
     const [next, ...rest] = this.state.queue;
     this.set({ queue: rest });
-    if (next && next.text) return this.send(next.text);
+    if (next && next.text) return this.send(next.text, next.element || null);
     return false;
   }
 
-  send(text) {
+  send(text, picked) {
     const content = String(text || '').trim();
+    const element = picked !== undefined ? picked : this.state.pickedElement;
     if (!content) return false;
     if (this.state.streaming) {
-      return this.enqueue(content);
+      return this.enqueue(content, element);
     }
     if (!this.ready()) {
       this.notify(this.tr('toast.configureFirst'), 'error');
       this.openSettingsTab();
       return false;
     }
+    if (this.state.picking) this.stopPicker();
     if (!this.state.session) this.newSession();
+    const userParts = element
+      ? [{ type: 'element', element }, { type: 'text', text: content }]
+      : [{ type: 'text', text: content }];
     const messages = this.state.messages.concat([
-      { id: uid('m'), role: 'user', parts: [{ type: 'text', text: content }], ts: Date.now() },
+      { id: uid('m'), role: 'user', parts: userParts, ts: Date.now() },
       { id: uid('m'), role: 'assistant', parts: [], ts: Date.now() }
     ]);
-    this.set({ messages, error: null, streaming: true, step: null, exhausted: null, confirms: [] });
+    this.set({
+      messages,
+      error: null,
+      streaming: true,
+      step: null,
+      exhausted: null,
+      confirms: [],
+      ...(picked === undefined || picked === this.state.pickedElement ? { pickedElement: null } : {})
+    });
     this.save();
     const port = this.connect();
     if (!port) return false;
@@ -709,7 +822,7 @@ export class AgentStore {
       : null;
     if (!lastUser) return false;
     this.set({ messages });
-    return this.send(textOf(lastUser.parts));
+    return this.send(textOf(lastUser.parts), elementOf(lastUser.parts));
   }
 
   copy(text) {

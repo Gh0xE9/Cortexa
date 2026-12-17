@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { textOf } from '../store.js';
+import { elementSummary, textOf } from '../store.js';
 import { providerLabel, t } from '../i18n.js';
 import { visibleBridgeProviders } from '../util.js';
 import {
@@ -10,6 +10,7 @@ import {
   IconClose,
   IconGlobe,
   IconLock,
+  IconPicker,
   IconPriority,
   IconQueue,
   IconShield,
@@ -86,7 +87,15 @@ export default function Composer({ state, store, draft, onDraftConsumed }) {
   const providers = store.providerList();
   const queue = state.queue || [];
   const confirms = state.confirms || [];
+  const picking = Boolean(state.picking);
+  const pickedElement = state.pickedElement || null;
   const hasText = Boolean(text.trim());
+
+  useEffect(() => {
+    if (pickedElement && inputRef.current) {
+      inputRef.current.focus();
+    }
+  }, [pickedElement]);
 
   useEffect(() => {
     if (!draft) return;
@@ -293,7 +302,27 @@ export default function Composer({ state, store, draft, onDraftConsumed }) {
         </div>
       ) : null}
 
-      <div className={`cx-composer${state.streaming ? ' is-streaming' : ''}`} ref={wrapRef}>
+      <div className={`cx-composer${state.streaming ? ' is-streaming' : ''}${picking ? ' is-picking' : ''}`} ref={wrapRef}>
+        {pickedElement ? (
+          <div className="cx-picked-row">
+            <span className="cx-picked-chip" title={pickedElement.selector || pickedElement.label}>
+              <IconPicker />
+              <code className="cx-picked-tag">&lt;{pickedElement.tag || 'el'}&gt;</code>
+              {elementSummary(pickedElement) ? (
+                <span className="cx-picked-label">{elementSummary(pickedElement)}</span>
+              ) : null}
+              <button
+                type="button"
+                className="cx-picked-rm"
+                onClick={() => store.clearPickedElement()}
+                title={t(lang, 'composer.picker.remove')}
+                aria-label={t(lang, 'composer.picker.remove')}
+              >
+                <IconClose />
+              </button>
+            </span>
+          </div>
+        ) : null}
         <textarea
           ref={inputRef}
           className="cx-input"
@@ -311,6 +340,11 @@ export default function Composer({ state, store, draft, onDraftConsumed }) {
           onKeyDown={event => {
             if (event.nativeEvent.isComposing || event.keyCode === 229) return;
             if (event.key === 'Escape') {
+              if (picking) {
+                event.preventDefault();
+                store.stopPicker();
+                return;
+              }
               if (menu) {
                 setMenu(false);
                 return;
@@ -492,6 +526,18 @@ export default function Composer({ state, store, draft, onDraftConsumed }) {
           >
             <IconGlobe />
             <span>{contextOn ? (state.host || t(lang, 'composer.context.on')) : t(lang, 'composer.context.off')}</span>
+          </button>
+
+          <button
+            type="button"
+            className={`cx-pill cx-picker-pill${picking ? ' picking' : pickedElement ? ' on' : ''}`}
+            onClick={() => store.togglePicker()}
+            title={picking ? t(lang, 'composer.picker.tipActive') : t(lang, 'composer.picker.tip')}
+            aria-label={t(lang, 'composer.picker.tip')}
+            aria-pressed={picking}
+          >
+            <IconPicker />
+            <span className="cx-picker-text">{picking ? t(lang, 'composer.picker.picking') : t(lang, 'composer.picker.label')}</span>
           </button>
 
           <span className="cx-spacer" />

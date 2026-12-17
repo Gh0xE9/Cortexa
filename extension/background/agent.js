@@ -801,11 +801,33 @@
     }));
   }
 
+  const TOOL_CURSOR_LABELS = {
+    dom_query: () => ({ action: 'scan', label: L('正在查询 DOM', 'Querying DOM') }),
+    page_text: () => ({ action: 'scan', label: L('正在读取页面内容', 'Reading page') }),
+    collect_endpoints: () => ({ action: 'scan', label: L('正在扫描页面资源', 'Scanning page') }),
+    browser_eval: () => ({ action: 'scan', label: L('正在执行页面脚本', 'Running script') }),
+    browser_wait: () => ({ action: 'label', label: L('正在等待页面', 'Waiting') }),
+    browser_network: () => ({ action: 'label', label: L('正在查看网络请求', 'Reading network') }),
+    browser_console: () => ({ action: 'label', label: L('正在查看控制台', 'Reading console') })
+  };
+
+  async function hintToolCursor(name, params) {
+    const factory = TOOL_CURSOR_LABELS[name];
+    const browser = self.MAPUS_BROWSER;
+    if (!factory || !browser || typeof browser.cursor !== 'function') return;
+    try {
+      const tab = await resolveTab(params && params.tabId);
+      if (!tab || !inspectable(tab.url)) return;
+      await browser.cursor(tab.id, factory(params));
+    } catch (_) { }
+  }
+
   async function runTool(name, args, tabId, ctx) {
     const spec = TOOL_MAP.get(name);
     if (!spec) return { error: L(`未知工具：${name}`, `Unknown tool: ${name}`) };
     const params = normalizeParams(args, tabId);
     const signal = ctx && ctx.signal;
+    await hintToolCursor(name, params);
     try {
       const result = await raceAbort(spec.run(params, { signal }), signal);
       return result === undefined ? { ok: true } : result;
@@ -1623,6 +1645,37 @@
           step: Number(part.step) > 0 ? Math.min(999, Number(part.step)) : 0
         };
       }
+      if (part && part.type === 'element' && part.element && typeof part.element === 'object') {
+        const el = part.element;
+        return {
+          type: 'element',
+          element: {
+            tag: clip(el.tag, 32),
+            id: clip(el.id, 80),
+            classes: Array.isArray(el.classes) ? el.classes.slice(0, 6).map(c => clip(c, 48)) : [],
+            selector: clip(el.selector, 400),
+            frameIndex: Number.isInteger(el.frameIndex) ? el.frameIndex : -1,
+            text: clip(el.text, 160),
+            ariaLabel: clip(el.ariaLabel, 100),
+            role: clip(el.role, 40),
+            name: clip(el.name, 60),
+            type: clip(el.type, 32),
+            placeholder: clip(el.placeholder, 100),
+            href: clip(el.href, 180),
+            value: clip(el.value, 120),
+            outerHTML: clip(el.outerHTML, 360),
+            label: clip(el.label, 120),
+            rect: el.rect && typeof el.rect === 'object' ? {
+              x: Number(el.rect.x) || 0,
+              y: Number(el.rect.y) || 0,
+              width: Number(el.rect.width) || 0,
+              height: Number(el.rect.height) || 0
+            } : null,
+            url: clip(el.url, 300),
+            title: clip(el.title, 120)
+          }
+        };
+      }
       if (!part || part.type !== 'tool') return { type: 'text', text: clip(part && part.text, 9000) };
       return {
         type: 'tool',
@@ -1869,16 +1922,48 @@
       runStarted();
       const browser = self.MAPUS_BROWSER;
       const runToken = browser && typeof browser.beginRun === 'function' ? browser.beginRun() : null;
+      let cursorPhase = '';
+      let activeCursorTabId = null;
+      const setRunCursor = async (phase, label) => {
+        if (!browser || typeof browser.cursor !== 'function' || controller.signal.aborted) return;
+        if (phase && phase === cursorPhase) return;
+        cursorPhase = phase || '';
+        try {
+          let tid = activeCursorTabId;
+          if (!tid) {
+            const tab = await resolveTab(message.tabId);
+            if (tab && inspectable(tab.url)) tid = tab.id;
+          }
+          if (!tid) return;
+          activeCursorTabId = tid;
+          await browser.cursor(tid, { action: 'label', label });
+        } catch (_) { }
+      };
       post({ type: 'start', requestId });
       try {
         await self.CORTEXA_COMMON.ready;
+        await setRunCursor('thinking', L('正在思考…', 'Thinking…'));
         const result = await runConversation({
           tabId: message.tabId,
           messages: message.messages,
           sessionId: message.sessionId,
           signal: controller.signal,
-          emit: event => post({ ...event, requestId }),
-          confirm: info => requestConfirm(requestId, controller.signal, info)
+          emit: event => {
+            if (event && typeof event === 'object') {
+              if (typeof event.type === 'string' && event.type.startsWith('tool')) {
+                cursorPhase = 'tool';
+              } else if (event.type === 'reasoning' || event.type === 'step') {
+                setRunCursor('thinking', L('正在思考…', 'Thinking…')).catch(() => { });
+              } else if (event.type === 'delta' && event.text) {
+                setRunCursor('responding', L('正在回复…', 'Responding…')).catch(() => { });
+              }
+            }
+            post({ ...event, requestId });
+          },
+          confirm: info => {
+            setRunCursor('confirm', L('等待确认…', 'Waiting for approval…')).catch(() => { });
+            return requestConfirm(requestId, controller.signal, info);
+          }
         });
         post({ type: 'done', requestId, answer: result.answer, usage: result.usage, context: result.context, steps: result.steps, budget: result.budget, exhausted: result.exhausted, stuck: result.stuck });
       } catch (error) {
@@ -1903,7 +1988,13 @@
     });
   });
 
+  let activePickerTabId = null;
+
   chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+    if (message && (message.type === 'CORTEXA_ELEMENT_PICKED' || message.type === 'CORTEXA_PICKER_CANCELLED')) {
+      activePickerTabId = null;
+      return false;
+    }
     if (!message || message.to !== 'agent') return false;
     (async () => {
       try {
@@ -1960,6 +2051,49 @@
           }
           case 'AGENT_CONTEXT': {
             sendResponse({ ok: true, context: await buildContext(message.tabId) });
+            return;
+          }
+          case 'AGENT_PICKER_START': {
+            const ready = await pageTab(message.tabId);
+            if (ready.error) { sendResponse({ ok: false, error: ready.error }); return; }
+            const fn = self.MAPUS_PAGEFN && self.MAPUS_PAGEFN.elementPicker;
+            if (typeof fn !== 'function') { sendResponse({ ok: false, error: L('元素选取器未就绪，请重新加载扩展', 'Element picker is not ready; reload the extension') }); return; }
+            if (activePickerTabId && activePickerTabId !== ready.tab.id) {
+              try {
+                await chrome.scripting.executeScript({ target: { tabId: activePickerTabId }, world: 'ISOLATED', func: fn, args: ['stop'] });
+              } catch (_) { }
+            }
+            activePickerTabId = ready.tab.id;
+            const labels = {
+              banner: L('点击页面元素以选取 · 按 Esc 或右键取消', 'Click an element to select · Esc or right-click to cancel')
+            };
+            await chrome.scripting.executeScript({
+              target: { tabId: ready.tab.id },
+              world: 'ISOLATED',
+              func: fn,
+              args: ['start', labels]
+            });
+            sendResponse({ ok: true, tabId: ready.tab.id });
+            return;
+          }
+          case 'AGENT_PICKER_STOP': {
+            const targetId = message.tabId || activePickerTabId;
+            activePickerTabId = null;
+            const fn = self.MAPUS_PAGEFN && self.MAPUS_PAGEFN.elementPicker;
+            if (targetId && typeof fn === 'function') {
+              try {
+                const tab = await resolveTab(targetId);
+                if (tab && inspectable(tab.url)) {
+                  await chrome.scripting.executeScript({
+                    target: { tabId: tab.id },
+                    world: 'ISOLATED',
+                    func: fn,
+                    args: ['stop']
+                  });
+                }
+              } catch (_) { }
+            }
+            sendResponse({ ok: true });
             return;
           }
           case 'AGENT_TOOLS': {

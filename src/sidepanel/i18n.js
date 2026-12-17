@@ -5,7 +5,7 @@ export function appVersion() {
       if (v) return v;
     }
   } catch (_) { }
-  return '0.0.2';
+  return '0.0.3';
 }
 
 export const BRIDGE_URLS = {
@@ -80,6 +80,11 @@ export const MESSAGES = {
     'composer.context.off': '上下文 关',
     'composer.context.tipOn': '已自动附带当前标签页 URL 与标题，点击关闭',
     'composer.context.tipOff': '未附带当前标签页信息，点击开启',
+    'composer.picker.label': '选元素',
+    'composer.picker.picking': '选取中…',
+    'composer.picker.tip': '选取网页元素（类似 F12 检查器）',
+    'composer.picker.tipActive': '点击页面元素以选取，按 Esc 或再次点击取消',
+    'composer.picker.remove': '移除已选元素',
     'composer.btn.queue': '排队',
     'composer.btn.queueTip': '加入待发送队列（Enter）',
     'composer.btn.cutInTip': '中止当前生成并立即发送（Ctrl+Enter）',
@@ -244,6 +249,7 @@ export const MESSAGES = {
     'toast.copied': '已复制',
     'toast.copyFailed': '复制失败',
     'toast.configSaveErr': '配置保存失败',
+    'toast.pickerErr': '当前页面无法启动元素选取器',
     'toast.profileSaveErr': '模型保存失败',
     'toast.profileUpdated': '模型配置已更新',
     'toast.profileAdded': '已添加模型',
@@ -387,6 +393,11 @@ export const MESSAGES = {
     'composer.context.off': 'Context off',
     'composer.context.tipOn': 'Automatically attaching active tab URL and title. Click to disable.',
     'composer.context.tipOff': 'Active tab context is off. Click to enable.',
+    'composer.picker.label': 'Pick',
+    'composer.picker.picking': 'Picking…',
+    'composer.picker.tip': 'Select an element on the page (DevTools inspector)',
+    'composer.picker.tipActive': 'Click an element to select, or press Esc to cancel',
+    'composer.picker.remove': 'Remove selected element',
     'composer.btn.queue': 'Queue',
     'composer.btn.queueTip': 'Add to queue (Enter)',
     'composer.btn.cutInTip': 'Abort current run and send now (Ctrl+Enter)',
@@ -551,6 +562,7 @@ export const MESSAGES = {
     'toast.copied': 'Copied',
     'toast.copyFailed': 'Copy failed',
     'toast.configSaveErr': 'Failed to save configuration',
+    'toast.pickerErr': 'Cannot start element picker on this page',
     'toast.profileSaveErr': 'Failed to save model',
     'toast.profileUpdated': 'Model profile updated',
     'toast.profileAdded': 'Model added',

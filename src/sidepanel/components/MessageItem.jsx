@@ -2,8 +2,8 @@ import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import Markdown from './Markdown.jsx';
 import ToolCard from './ToolCard.jsx';
 import ReasoningBlock from './ReasoningBlock.jsx';
-import { IconCheck, IconChevron, IconCopy, IconEdit, IconFold, IconRefresh } from './icons.jsx';
-import { textOf } from '../store.js';
+import { IconCheck, IconChevron, IconCopy, IconEdit, IconFold, IconPicker, IconRefresh } from './icons.jsx';
+import { elementOf, elementSummary, textOf } from '../store.js';
 import { t } from '../i18n.js';
 
 const LONG_CHAR = 2000;
@@ -81,9 +81,21 @@ const MessageItem = memo(function MessageItem({ message, live, isLast = false, o
   };
 
   if (message.role === 'user') {
+    const picked = elementOf(message.parts);
     return (
       <div className="cx-msg user">
         <div className="cx-user-card">
+          {picked ? (
+            <div className="cx-picked-row in-msg">
+              <span className="cx-picked-chip in-msg" title={picked.selector || picked.label}>
+                <IconPicker />
+                <code className="cx-picked-tag">&lt;{picked.tag || 'el'}&gt;</code>
+                {elementSummary(picked) ? (
+                  <span className="cx-picked-label">{elementSummary(picked)}</span>
+                ) : null}
+              </span>
+            </div>
+          ) : null}
           <div className="cx-user-text">{text}</div>
           <div className="cx-user-tools">
             {onEdit ? (

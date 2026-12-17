@@ -107,7 +107,7 @@ test('health reports protocol v2 and package version without auth', async () => 
     assert.equal(health.name, 'cortexa-bridge');
     assert.equal(health.protocol, 2);
     assert.equal(health.version, PKG.version);
-    assert.equal(health.version, '0.0.2');
+    assert.equal(health.version, '0.0.3');
     assert.equal(health.authRequired, true);
     assert.equal(typeof health.uptimeMs, 'number');
   } finally {

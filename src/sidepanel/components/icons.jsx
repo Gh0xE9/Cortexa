@@ -250,3 +250,10 @@ export const IconShieldAlert = () => (
     <path d="M12 8.5v4M12 15.5h.01" />
   </svg>
 );
+
+export const IconPicker = () => (
+  <svg {...base} strokeWidth={1.8}>
+    <path d="M10.5 19.5H5.5a1 1 0 0 1-1-1v-13a1 1 0 0 1 1-1h13a1 1 0 0 1 1 1v5" strokeDasharray="2.1 2.2" />
+    <path d="M11.2 11.2l2.1 7.6 1.7-2.6 2.9 2.9 1.2-1.2-2.9-2.9 2.6-1.7-7.6-2.1z" fill="currentColor" stroke="none" />
+  </svg>
+);

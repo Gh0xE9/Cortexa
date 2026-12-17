@@ -1,6 +1,6 @@
 {
   "name": "cortexa-bridge",
-  "version": "0.0.2",
+  "version": "0.0.3",
   "description": "Universal local bridge & MCP server for Cortexa Chrome Extension (Claude Code / Codex CLI / Grok / DeepSeek / custom adapters)",
   "type": "module",
   "main": "index.mjs",
