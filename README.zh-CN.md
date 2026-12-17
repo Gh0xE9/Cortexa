@@ -1,55 +1,73 @@
 <div align="center">
 
-<img src="extension/icons/icon128.png" alt="Cortexa" width="72" height="72" />
+<img src="extension/icons/icon128.png" alt="Cortexa" width="76" height="76" />
 
 # Cortexa
 
-**运行在 Chrome 侧边栏里的本地优先 AI 浏览器智能体**
+**看得见每一步操作的本地优先 AI 浏览器智能体**
 
-在任意网页上读取内容、提取结构化表格、点击元素、填写表单、跨标签页整理信息、排查网络请求与控制台报错 — 支持本地模型、云端 API 与统一本地桥接，所有数据仅保存在本机。
+在任意网页上读取内容、用内置 F12 检查器精准选取元素、通过 macOS 风格虚拟鼠标实时观看 AI 的每一步动作，直接在 Chrome 原生侧边栏里完成多步骤网页自动化 — 支持本地模型、云端 API 与统一本地桥接，所有数据仅保存在本机。
 
 [English](README.md) | **简体中文**
 
-[![Version](https://img.shields.io/badge/version-0.0.3-111827?style=flat-square)](https://github.com/Gh0xE9/Cortexa/releases)
-[![Chrome](https://img.shields.io/badge/Chrome-%E2%89%A5%20120-2563EB?style=flat-square)](https://developer.chrome.com/docs/extensions/reference/api/sidePanel)
-[![Manifest](https://img.shields.io/badge/Manifest-V3-059669?style=flat-square)](extension/manifest.json)
-[![License](https://img.shields.io/badge/License-MIT-4F46E5?style=flat-square)](LICENSE)
+[![Version](https://img.shields.io/badge/version-0.0.3-4F5BD5?style=flat-square)](https://github.com/Gh0xE9/Cortexa/releases)
+[![Chrome](https://img.shields.io/badge/Chrome-%E2%89%A5%20120-0EA5E9?style=flat-square)](https://developer.chrome.com/docs/extensions/reference/api/sidePanel)
+[![Manifest](https://img.shields.io/badge/Manifest-V3-10B981?style=flat-square)](extension/manifest.json)
+[![License](https://img.shields.io/badge/License-MIT-111827?style=flat-square)](LICENSE)
 
 </div>
 
----
-
 <p align="center">
-  <img src="docs/screenshots/hero-workspace.jpg" alt="Cortexa 侧边栏工作台" width="100%" />
+  <img src="docs/screenshots/hero-workspace.jpg" alt="Cortexa v0.0.3 — 看得见每一步操作的 AI 浏览器智能体" width="100%" />
 </p>
-
-## 核心特性
-
-- **跨站点通用侧边栏**：常驻 Chrome 原生侧边栏，切换任意标签页都能无缝协作，不锁死单一网站。
-- **完整浏览器操控能力**：基于 Chrome DevTools Protocol（`chrome.debugger`）与页面辅助脚本，支持 DOM 快照、延迟加载/接口数据读取、点击、输入、快捷键、滚动、文件上传、截图分析与标签页管理。
-- **单厂商多模型配置**：同一服务商下可一次配置多个模型（例如 DeepSeek 下同时配置 `deepseek-chat` 与 `deepseek-reasoner`），在侧边栏底部下拉直接切换，无需重复填写接口与密钥。
-- **统一本地桥接（`cortexa-bridge`）**：零第三方依赖的 Node.js 本地桥（内置 MCP Server），统一接入 **Claude Code CLI**、**Codex CLI**、**Grok (xAI)** 与 **DeepSeek**；设置页提供一键复制的自动配置提示词，发给本地智能体即可自动下载、注册并启动。
-- **消息排队与随时插队**：智能体执行过程中可继续输入，按 `Enter` 自动进入队列顺序执行，按 `Ctrl+Enter` / `Cmd+Enter` 立即打断当前轮并优先执行新指令。
-- **三档操作审批权限**：输入框底部一键切换 **请求审查（Request Review）**、**智能自动（Auto）** 与 **全自动（Turbo）**，兼顾安全与效率。
-- **100% 本地存储与隐私保护**：所有 API Key、模型配置、桥接 Token 与历史会话均仅保存在本机浏览器存储，无开发者后端、无埋点、无遥测。
 
 ---
 
-## 界面与功能展示
+## v0.0.3 重磅更新
 
-### 任意网页深度读取与结构化提炼
-即使遇到动态渲染或延迟加载的复杂网页，Cortexa 也能自动读取页面与底层接口，输出清晰的要点总结与 Markdown 表格。
+- **macOS 风格虚拟鼠标（平稳常驻）**：每次对话启动后立即出现在页面上，并全程常驻直至本轮结束，**平稳不晃动**。指针旁实时显示毛玻璃状态标签（`正在思考…`、`正在查看页面 DOM`、`点击元素`、`正在输入内容`、`正在滚动页面`、`正在回复…` 等），支持点击按压与波纹反馈、目标元素高亮框、页面跳转后自动续显，以及截图前自动隐藏并恢复。
+- **类 F12 网页元素选取器**：在输入框底部一键点击 **「选元素」**，完整还原 Chrome DevTools 盒模型高亮配色（**Content 蓝 / Padding 绿 / Border 黄 / Margin 橙**）、**Flex / Grid** 紫色虚线容器与子项框、四向虚线参考线，以及自适应深浅色的尺寸信息提示条。支持同源 `iframe`，按 `Esc` 或右键随时取消。
+- **结构化元素上下文注入**：选中后以紧凑徽标附着在输入框与消息卡片中（完整兼容排队、插队、重试与会话持久化），自动将标签、唯一 CSS 选择器、文本、属性、坐标尺寸、页面 URL 与 HTML 片段结构化传给模型，内置模型与 `cortexa-bridge` 本地桥接均可直接精准操作。
+
+---
+
+## 产品特性展示
+
+### 一点即选，精准下达指令
+不用再费力用文字描述“右上角第二个蓝色按钮”。用 F12 盒模型检查器在页面上直接点选任意节点，拖入对话即可让 AI 精准操作。
 
 <p align="center">
-  <img src="docs/screenshots/feature-live-agent.jpg" alt="Cortexa 网页实时提取与总结" width="100%" />
+  <img src="docs/screenshots/feature-element-picker.jpg" alt="Cortexa 类 F12 网页元素选取器" width="100%" />
 </p>
 
-### 多模型配置、自主步数策略与本地桥接
-在独立设置页中统一管理 Ollama / LM Studio / vLLM 本地模型、各大云端 API、单轮工具步数预算（轻量 / 标准 / 深度 / 长程）与本地桥接，修改实时同步到侧边栏。
+### 每一步动作，全程清晰可见
+随时掌握智能体在页面上做了什么。虚拟鼠标运行在隔离的 Shadow DOM 中（不污染页面样式，也不干扰 DOM 读取），从开始思考到最终回复全程陪伴。
 
 <p align="center">
-  <img src="docs/screenshots/feature-multi-model.jpg" alt="Cortexa 多模型设置页" width="100%" />
+  <img src="docs/screenshots/feature-virtual-cursor.jpg" alt="Cortexa macOS 风格虚拟鼠标" width="100%" />
 </p>
+
+### 任意模型，100% 本地掌控
+单厂商支持同时配置多个模型并在侧边栏一键切换；通过零依赖本地桥接（内置 MCP Server）接入 Claude Code / Codex CLI；配合三档操作审批权限，兼顾安全与效率。
+
+<p align="center">
+  <img src="docs/screenshots/feature-multi-model.jpg" alt="Cortexa 多模型配置与三档审批权限" width="100%" />
+</p>
+
+---
+
+## 核心能力一览
+
+| 能力 | 说明 |
+| --- | --- |
+| **跨站点原生侧边栏** | 常驻 Chrome 原生侧边栏，切换任意标签页不丢上下文，不锁死单一网站。 |
+| **完整 CDP 浏览器操控** | 基于 Chrome DevTools Protocol（`chrome.debugger`）与隔离页面脚本，支持 DOM 快照、延迟加载/接口数据、网络与控制台日志、真实点击、打字、快捷键、滚动、文件上传、截图与标签页管理。 |
+| **类 F12 元素选取器** | 还原 DevTools 盒模型与 Flex/Grid 虚线布局框，选中即注入结构化上下文。 |
+| **常驻虚拟鼠标** | macOS 风格指针 + 实时状态胶囊 + 点击波纹，Shadow DOM 隔离零干扰。 |
+| **单厂商多模型配置** | 同一服务商下可一次配置多个模型（如 `deepseek-chat` 与 `deepseek-reasoner`），在输入框底部下拉直接切换。 |
+| **统一本地桥接** | 零第三方依赖的 Node.js 本地桥（`cortexa-bridge`，内置 MCP Server），接入 **Claude Code CLI**、**Codex CLI**、**Grok (xAI)** 与 **DeepSeek**。 |
+| **消息排队与随时插队** | 执行过程中可继续输入，按 `Enter` 自动排队顺序执行，按 `Ctrl+Enter` / `Cmd+Enter` 立即打断并优先执行。 |
+| **100% 本地存储与隐私** | 所有 API Key、模型配置、桥接 Token 与历史会话均仅保存在本机浏览器存储，无后端、无埋点、无遥测。 |
 
 ---
 
@@ -57,6 +75,7 @@
 
 | 场景 | 示例指令 |
 | --- | --- |
+| **精准元素操作** | *（先点击选取某个标签或按钮）* `点击这个元素，把展开后的内容整理成 Markdown 表格。` |
 | **信息调研与对比** | `提取当前页面前 5 个项目整理成 Markdown 表格（含语言、今日新增和一句话简介），然后点进第 1 个项目总结它的 README 亮点。` |
 | **长文与动态网页总结** | `总结这篇文章的核心观点，并列出文中的所有关键数据与来源。` |
 | **自动填表与测试** | `帮我用测试数据填写当前表单，检查校验提示，填完后停在提交按钮前让我确认。` |
@@ -74,19 +93,19 @@
 4. 点击浏览器右上角 **Cortexa** 图标打开侧边栏，点击齿轮进入设置页配置模型或本地桥接即可使用。
 
 ### 方式二：从源码构建
-环境要求：Node.js 20+
+环境要求：**Node.js 20+**
 
 ```bash
 git clone https://github.com/Gh0xE9/Cortexa.git
 cd Cortexa
-npm install
-npm run build:ui
+npm ci
+npm run build:min
 npm test
 ```
 
-在 `chrome://extensions` 中加载项目根目录下的 `extension/` 文件夹即可运行。
+在 `chrome://extensions` 中加载项目根目录下的 `dist/`（或 `extension/`）文件夹即可运行。
 
-打包发布压缩包（生成 `release/cortexa-<version>.zip` 与 `release/cortexa-bridge-<version>.zip`）：
+打包发布压缩包（生成 `release/cortexa-0.0.3.zip` 与 `release/cortexa-bridge-0.0.3.zip`）：
 
 ```bash
 npm run pack:min
