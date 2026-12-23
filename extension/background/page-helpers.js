@@ -1,6 +1,6 @@
 (function () {
   'use strict';
-  if (self.MAPUS_PAGEFN) return;
+  if (self.CORTEXA_PAGEFN) return;
 
   function domQuery(sel, max, attrs) {
     let nodes;
@@ -677,7 +677,7 @@
     return { ok: true, active: true };
   }
 
-  self.MAPUS_PAGEFN = {
+  self.CORTEXA_PAGEFN = {
     domQuery,
     pageText,
     pageStorage,

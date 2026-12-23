@@ -39,7 +39,7 @@ globalThis.chrome = {
   }
 };
 
-globalThis.MAPUS_BROWSER = {
+globalThis.CORTEXA_BROWSER = {
   beginRun() { runMarks.begin += 1; return runMarks.begin; },
   endRun() { runMarks.end += 1; },
   evaluate: async (tabId, expression) => { browserCalls.push({ fn: 'evaluate', expression }); return 2; },
@@ -49,10 +49,10 @@ globalThis.MAPUS_BROWSER = {
 
 require('../extension/background/common.js');
 require('../extension/background/agent.js');
-const agent = globalThis.MAPUS_AGENT;
+const agent = globalThis.CORTEXA_AGENT;
 
 function setConfig(patch) {
-  store.mapus_agent = {
+  store.cortexa_agent = {
     enabled: true,
     backend: 'builtin',
     provider: 'custom',
@@ -117,7 +117,7 @@ function fakePort() {
   let onMessage = null;
   let onDisconnect = null;
   const port = {
-    name: 'mapus-agent',
+    name: 'cortexa-agent',
     postMessage(message) {
       posted.push(message);
       for (const waiter of [...waiters]) {

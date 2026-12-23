@@ -13,8 +13,9 @@ html, body, #app {
   font-family: var(--font-sans);
   font-size: 13.5px;
   line-height: 1.6;
-  -webkit-font-smoothing: antialiased;
-  -moz-osx-font-smoothing: grayscale;
+  /* 中文正文是主要场景：macOS 下 antialiased 会让中文字形发虚、笔画粗细不匀 */
+  -webkit-font-smoothing: auto;
+  -moz-osx-font-smoothing: auto;
   text-rendering: optimizeLegibility;
 }
 
@@ -28,8 +29,8 @@ button {
 }
 
 :focus-visible {
-  outline: 2px solid var(--brand-ring);
-  outline-offset: 1px;
+  outline: 2px solid var(--brand);
+  outline-offset: 2px;
 }
 
 ::selection {
@@ -37,8 +38,8 @@ button {
 }
 
 ::-webkit-scrollbar {
-  width: 5px;
-  height: 5px;
+  width: 6px;
+  height: 6px;
 }
 
 ::-webkit-scrollbar-track {

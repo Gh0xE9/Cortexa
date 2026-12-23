@@ -6,15 +6,16 @@ import fs from 'node:fs';
 import path from 'node:path';
 import readline from 'node:readline';
 import { fileURLToPath } from 'node:url';
-import { BROWSER_TOOLS } from './lib/tools.mjs';
+import { staticToolDefinitions, sanitizeAnnotations } from './lib/tools.mjs';
+import { trimToolResult } from './lib/format.mjs';
 
 const BRIDGE_URL = (process.env.CORTEXA_BRIDGE_URL || 'http://127.0.0.1:7356').replace(/\/+$/, '');
 const TURN_ID = process.env.CORTEXA_TURN_ID || '';
 const TURN_SECRET = process.env.CORTEXA_TURN_SECRET || '';
 const SUPPORTED_PROTOCOL_VERSIONS = ['2025-06-18', '2025-03-26', '2024-11-05'];
-const TOOL_CALL_TIMEOUT_MS = 65000;
+// The bridge server allows a browser tool to run for 90s, so the MCP side has to wait longer.
+const TOOL_CALL_TIMEOUT_MS = 95000;
 const TOOL_LIST_TIMEOUT_MS = 10000;
-const MAX_RESULT_CHARS = 32000;
 
 const VERSION = (() => {
   try {
@@ -36,14 +37,18 @@ function bridgeHeaders() {
 }
 
 function staticTools() {
-  return BROWSER_TOOLS.map(t => ({ name: t.name, description: t.description, inputSchema: t.inputSchema }));
+  return staticToolDefinitions().map(toMcpTool);
 }
 
 function toMcpTool(tool) {
   let schema = tool.parameters || tool.inputSchema;
   if (!schema || typeof schema !== 'object' || Array.isArray(schema)) schema = { type: 'object', properties: {} };
   if (!schema.type) schema = { type: 'object', ...schema };
-  return { name: String(tool.name), description: String(tool.description || ''), inputSchema: schema };
+  const out = { name: String(tool.name), description: String(tool.description || ''), inputSchema: schema };
+  // Annotations are the only hint Codex uses to decide whether a call needs approval.
+  const annotations = sanitizeAnnotations(tool.annotations);
+  if (annotations) out.annotations = annotations;
+  return out;
 }
 
 async function listTools() {
@@ -72,9 +77,9 @@ async function callBridgeTool(name, args) {
       content: [{ type: 'text', text: String(data.error || `Tool call failed (HTTP ${res.status})`) }]
     };
   }
-  const text = typeof data.result === 'string' ? data.result : JSON.stringify(data.result ?? { ok: true });
+  const text = trimToolResult(data.result ?? { ok: true });
   return {
-    content: [{ type: 'text', text: text.slice(0, MAX_RESULT_CHARS) }]
+    content: [{ type: 'text', text }]
   };
 }
 

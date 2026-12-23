@@ -6,7 +6,7 @@ import test from 'node:test'
 globalThis.self = globalThis
 
 function installChrome({ config, tab = { id: 1, url: 'https://target.test/admin', title: '后台' } } = {}) {
-  const store = { mapus_agent: config }
+  const store = { cortexa_agent: config }
   globalThis.chrome = {
     storage: {
       local: {
@@ -155,14 +155,14 @@ await import('../extension/background/common.js')
 await import('../extension/background/dsh-bridge.js')
 
 function core() {
-  return globalThis.MAPUS_DSH
+  return globalThis.CORTEXA_DSH
 }
 
 test('一轮对话：事件翻译 + tool_request 往返 + /v1/rpc 回传', async () => {
   const bridge = await startFakeBridge({ answer: '结论：存在未授权接口' })
   installChrome({ config: { backend: 'dsh', dshUrl: bridge.base, dshToken: 'tok' } })
   calls.length = 0
-  globalThis.MAPUS_AGENT = {
+  globalThis.CORTEXA_AGENT = {
     buildContext: async () => ({ url: 'https://target.test/admin', title: '后台' }),
     toolDefinitions: () => [{ name: 'page_context', description: 'ctx', parameters: { type: 'object', properties: {} } }],
     executeTool: async (name, args, tabId, ctx) => {
@@ -216,7 +216,7 @@ test('旧版 rpc 事件依然兼容，且没有 executeTool 时退回 runTool', 
   const bridge = await startFakeBridge()
   installChrome({ config: { backend: 'dsh', dshUrl: bridge.base, dshToken: 'tok' } })
   let ran = 0
-  globalThis.MAPUS_AGENT = { buildContext: async () => null, runTool: async () => { ran += 1; return { ok: true } } }
+  globalThis.CORTEXA_AGENT = { buildContext: async () => null, runTool: async () => { ran += 1; return { ok: true } } }
   try {
     await core().run({ tabId: 1, messages: [{ role: 'user', content: 'hi' }], emit: () => {} })
     assert.equal(ran, 1)
@@ -229,7 +229,7 @@ test('旧版 rpc 事件依然兼容，且没有 executeTool 时退回 runTool', 
 test('历史消息只带在此之前的部分，最后一条用户消息作为 prompt', async () => {
   const bridge = await startFakeBridge()
   installChrome({ config: { backend: 'dsh', dshUrl: bridge.base, dshToken: 'tok' } })
-  globalThis.MAPUS_AGENT = { buildContext: async () => null, runTool: async () => ({ ok: true }) }
+  globalThis.CORTEXA_AGENT = { buildContext: async () => null, runTool: async () => ({ ok: true }) }
   const dshCore = core()
   try {
     await dshCore.run({
@@ -255,7 +255,7 @@ test('历史消息只带在此之前的部分，最后一条用户消息作为 p
 test('显式 sessionId 优先作为会话归属', async () => {
   const bridge = await startFakeBridge()
   installChrome({ config: { backend: 'dsh', dshUrl: bridge.base, dshToken: 'tok' } })
-  globalThis.MAPUS_AGENT = { buildContext: async () => null, runTool: async () => ({ ok: true }) }
+  globalThis.CORTEXA_AGENT = { buildContext: async () => null, runTool: async () => ({ ok: true }) }
   const dshCore = core()
   try {
     await dshCore.run({
@@ -275,7 +275,7 @@ test('显式 sessionId 优先作为会话归属', async () => {
 test('Token 不对时给出可操作的错误，而不是静默失败', async () => {
   const bridge = await startFakeBridge({ token: 'right' })
   installChrome({ config: { backend: 'dsh', dshUrl: bridge.base, dshToken: 'wrong' } })
-  globalThis.MAPUS_AGENT = { buildContext: async () => null, runTool: async () => ({ ok: true }) }
+  globalThis.CORTEXA_AGENT = { buildContext: async () => null, runTool: async () => ({ ok: true }) }
   const dshCore = core()
   try {
     await assert.rejects(
@@ -289,7 +289,7 @@ test('Token 不对时给出可操作的错误，而不是静默失败', async ()
 
 test('桥没起来时提示检查 Cortexa Bridge 是否启动', async () => {
   installChrome({ config: { backend: 'dsh', dshUrl: 'http://127.0.0.1:9', dshToken: 'tok' } })
-  globalThis.MAPUS_AGENT = { buildContext: async () => null, runTool: async () => ({ ok: true }) }
+  globalThis.CORTEXA_AGENT = { buildContext: async () => null, runTool: async () => ({ ok: true }) }
   const dshCore = core()
   await assert.rejects(
     () => dshCore.run({ tabId: 1, messages: [{ role: 'user', content: 'hi' }], emit: () => {} }),
@@ -300,7 +300,7 @@ test('桥没起来时提示检查 Cortexa Bridge 是否启动', async () => {
 test('事件流没有终止事件就断开时报错', async () => {
   const bridge = await startFakeBridge({ truncateStream: true })
   installChrome({ config: { backend: 'dsh', dshUrl: bridge.base, dshToken: 'tok' } })
-  globalThis.MAPUS_AGENT = { buildContext: async () => null, runTool: async () => ({ ok: true }) }
+  globalThis.CORTEXA_AGENT = { buildContext: async () => null, runTool: async () => ({ ok: true }) }
   try {
     await assert.rejects(
       () => core().run({ tabId: 1, messages: [{ role: 'user', content: 'hi' }], emit: () => {} }),
@@ -314,7 +314,7 @@ test('事件流没有终止事件就断开时报错', async () => {
 test('主动中止只对这一轮上报 cancel（带 turnId / sessionId）并抛 AbortError', async () => {
   const bridge = await startFakeBridge()
   installChrome({ config: { backend: 'dsh', dshUrl: bridge.base, dshToken: 'tok' } })
-  globalThis.MAPUS_AGENT = {
+  globalThis.CORTEXA_AGENT = {
     buildContext: async () => null,
     runTool: () => new Promise(() => {})
   }

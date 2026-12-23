@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
 import { timeAgo } from '../util.js';
 import { t } from '../i18n.js';
 import { IconClose, IconPlus, IconTrash } from './icons.jsx';
@@ -6,14 +6,47 @@ import { IconClose, IconPlus, IconTrash } from './icons.jsx';
 export default function SessionPanel({ state, store }) {
   const items = state.sessions || [];
   const lang = state.lang;
+  const panelRef = useRef(null);
+  const restoreRef = useRef(null);
 
   useEffect(() => {
     if (!state.drawer) return undefined;
     const onKey = event => {
-      if (event.key === 'Escape') store.toggleDrawer(false);
+      if (event.key === 'Escape') {
+        event.stopPropagation();
+        store.toggleDrawer(false);
+        return;
+      }
+      if (event.key !== 'Tab') return;
+      const root = panelRef.current;
+      if (!root) return;
+      const focusables = Array.from(
+        root.querySelectorAll('button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])')
+      ).filter(el => !el.disabled && el.offsetParent !== null);
+      if (!focusables.length) return;
+      const first = focusables[0];
+      const last = focusables[focusables.length - 1];
+      const active = document.activeElement;
+      if (event.shiftKey && (active === first || !root.contains(active))) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && active === last) {
+        event.preventDefault();
+        first.focus();
+      }
     };
-    document.addEventListener('keydown', onKey);
-    return () => document.removeEventListener('keydown', onKey);
+    document.addEventListener('keydown', onKey, true);
+    restoreRef.current = document.activeElement;
+    const root = panelRef.current;
+    if (root) {
+      const target = root.querySelector('.cx-drawer-head .cx-icon-btn') || root;
+      if (target && typeof target.focus === 'function') target.focus();
+    }
+    return () => {
+      document.removeEventListener('keydown', onKey, true);
+      const restore = restoreRef.current;
+      if (restore && typeof restore.focus === 'function' && document.contains(restore)) restore.focus();
+    };
   }, [state.drawer, store]);
 
   return (
@@ -24,7 +57,14 @@ export default function SessionPanel({ state, store }) {
       inert={state.drawer ? undefined : ''}
     >
       <div className="cx-drawer-mask" onClick={() => store.toggleDrawer(false)} />
-      <aside className="cx-drawer" role="dialog" aria-modal="true" aria-label={t(lang, 'drawer.title')}>
+      <aside
+        className="cx-drawer"
+        role="dialog"
+        aria-modal="true"
+        aria-label={t(lang, 'drawer.title')}
+        ref={panelRef}
+        tabIndex={-1}
+      >
         <div className="cx-drawer-head">
           <div className="cx-drawer-title">{t(lang, 'drawer.title')}</div>
           <button type="button" className="cx-icon-btn" onClick={() => store.newSession()} title={t(lang, 'header.newChat')}>

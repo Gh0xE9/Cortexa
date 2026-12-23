@@ -1,10 +1,11 @@
 (function () {
   'use strict';
-  if (self.MAPUS_DSH) return;
+  if (self.CORTEXA_DSH) return;
 
   const { L, abortError, raceAbort, timeoutSignal, withTimeout } = self.CORTEXA_COMMON;
 
-  const CONFIG_KEY = 'mapus_agent';
+  const CONFIG_KEY = 'cortexa_agent';
+  const LEGACY_CONFIG_KEYS = ['nxe_agent', 'mapus_agent'];
   const DEFAULTS = {
     backend: 'builtin',
     dshUrl: 'http://127.0.0.1:7356',
@@ -18,9 +19,12 @@
   const HEALTH_PATH = '/v1/health';
   const TOOLS_PATH = '/v1/tools';
   const MODELS_PATH = '/v1/models';
+  const REFRESH_PATH = '/v1/refresh';
   const BRIDGE_NAMES = ['cortexa-bridge', 'dsh-mapus'];
   const META_TIMEOUT_MS = 5000;
-  const RPC_TIMEOUT_MS = 15000;
+  const REFRESH_TIMEOUT_MS = 20000;
+  // 工具自身最长可跑 60s，服务端超时 90s，回传必须留出余量，否则合法调用会拿不到结果
+  const RPC_TIMEOUT_MS = 95000;
   const CANCEL_TIMEOUT_MS = 5000;
 
   // conversation -> { turnId }
@@ -34,8 +38,12 @@
   async function readConfig() {
     let stored = {};
     try {
-      const data = await chrome.storage.local.get(CONFIG_KEY);
+      const data = await chrome.storage.local.get([CONFIG_KEY, ...LEGACY_CONFIG_KEYS]);
       stored = (data && data[CONFIG_KEY]) || {};
+      for (const key of LEGACY_CONFIG_KEYS) {
+        if (Object.keys(stored).length) break;
+        if (data && data[key]) stored = data[key];
+      }
     } catch (_) {
       stored = {};
     }
@@ -46,6 +54,7 @@
       dshToken: typeof stored.dshToken === 'string' ? stored.dshToken : '',
       dshProvider: typeof stored.dshProvider === 'string' ? stored.dshProvider.trim() : '',
       dshModel: typeof stored.dshModel === 'string' ? stored.dshModel.trim() : '',
+      systemPrompt: typeof stored.systemPrompt === 'string' ? stored.systemPrompt : '',
       autoContext: stored.autoContext !== false,
       confirmRisky: stored.confirmRisky !== false,
       approvalMode: stored.approvalMode === 'turbo' || stored.confirmRisky === false
@@ -100,6 +109,54 @@
       .join('');
   }
 
+  // 用户自定义的系统提示优先，没写就用内置默认提示
+  function defaultSystemPrompt() {
+    const agent = self.CORTEXA_AGENT;
+    if (agent && typeof agent.defaultSystemPrompt === 'string' && agent.defaultSystemPrompt.trim()) {
+      return agent.defaultSystemPrompt;
+    }
+    return '';
+  }
+
+  // 与内置后端 historyMessages() 保持一致：把工具调用摘要成文本一起回传，避免桥接模式丢观察历史
+  function historyContent(item) {
+    const text = messageText(item).slice(0, 2000);
+    const tools = Array.isArray(item.tools) ? item.tools.filter(tool => tool && tool.name) : [];
+    if (!tools.length) return text;
+    const toolLines = tools.map(tool => {
+      const preview = typeof tool.preview === 'string' && tool.preview ? tool.preview.slice(0, 600) : '';
+      const status = tool.ok === false ? '失败' : '成功';
+      return `[工具 ${tool.name} (${status})${preview ? ': ' + preview : ''}]`;
+    }).join('\n');
+    return [toolLines, text].filter(Boolean).join('\n\n').slice(0, 8000);
+  }
+
+  // 桥接的错误体形如 {ok:false, error, code, hint}，这里翻译成用户看得懂、可操作的话
+  function bridgeErrorMessage(status, body, text) {
+    const code = body && typeof body.code === 'string' ? body.code : '';
+    const hint = body && typeof body.hint === 'string' ? body.hint : '';
+    const detail = body && typeof body.error === 'string' ? body.error : '';
+    if (code === 'forbidden_host' || code === 'forbidden_origin') {
+      return L(
+        'Cortexa Bridge 只接受来自 127.0.0.1 / localhost 的请求，请把设置里的桥地址改回 http://127.0.0.1:7356 后重试。',
+        'Cortexa Bridge only accepts requests from 127.0.0.1 / localhost. Set the bridge address back to http://127.0.0.1:7356 and retry.'
+      );
+    }
+    const message = hint || detail || clip(text, 200);
+    return L(
+      `Cortexa Bridge 返回 ${status}${message ? '：' + message : ''}`,
+      `Cortexa Bridge returned ${status}${message ? ': ' + message : ''}`
+    );
+  }
+
+  const UNDETECTED = /\s*\((not detected|未检测到)\)\s*$/i;
+
+  function normalizeProviders(list) {
+    return (Array.isArray(list) ? list : [])
+      .filter(p => p && p.id && p.available !== false && !UNDETECTED.test(String(p.name || '')))
+      .map(p => ({ ...p, name: String(p.name || p.id).replace(UNDETECTED, ''), models: Array.isArray(p.models) ? p.models : [] }));
+  }
+
   function hash(text) {
     let value = 0;
     const input = String(text || '');
@@ -131,7 +188,7 @@
   }
 
   function toolDefinitions() {
-    const agent = self.MAPUS_AGENT;
+    const agent = self.CORTEXA_AGENT;
     try {
       if (agent && typeof agent.toolDefinitions === 'function') return agent.toolDefinitions();
       if (agent && typeof agent.toolList === 'function') return agent.toolList();
@@ -140,7 +197,7 @@
   }
 
   async function runTool(name, args, tabId, ctx) {
-    const agent = self.MAPUS_AGENT;
+    const agent = self.CORTEXA_AGENT;
     if (!agent || (typeof agent.executeTool !== 'function' && typeof agent.runTool !== 'function')) {
       return { error: L('工具表未就绪，请重新加载扩展', 'Tool registry is not ready; reload the extension') };
     }
@@ -222,9 +279,9 @@
 
     try {
       let context = null;
-      if (config.autoContext !== false && self.MAPUS_AGENT && typeof self.MAPUS_AGENT.buildContext === 'function') {
+      if (config.autoContext !== false && self.CORTEXA_AGENT && typeof self.CORTEXA_AGENT.buildContext === 'function') {
         try {
-          context = await self.MAPUS_AGENT.buildContext(tabId);
+          context = await self.CORTEXA_AGENT.buildContext(tabId);
         } catch (_) {
           context = null;
         }
@@ -233,7 +290,7 @@
       const history = list
         .slice(0, list.lastIndexOf(lastUser))
         .filter(item => item && item.role)
-        .map(item => ({ role: item.role, content: messageText(item).slice(0, 2000) }))
+        .map(item => ({ role: item.role, content: historyContent(item) }))
         .filter(item => item.content);
 
       const startedAt = Date.now();
@@ -246,6 +303,7 @@
             sessionId: conversation,
             conversation,
             prompt,
+            systemPrompt: config.systemPrompt.trim() || defaultSystemPrompt(),
             history,
             context,
             tools: toolDefinitions(),
@@ -272,10 +330,9 @@
       }
       if (!response.ok) {
         const text = await response.text().catch(() => '');
-        throw fail(L(
-          `Cortexa Bridge 返回 ${response.status}${text ? '：' + clip(text, 200) : ''}`,
-          `Cortexa Bridge returned ${response.status}${text ? ': ' + clip(text, 200) : ''}`
-        ));
+        let body = null;
+        try { body = text ? JSON.parse(text) : null; } catch (_) { body = null; }
+        throw fail(bridgeErrorMessage(response.status, body, text));
       }
       if (!response.body) {
         throw fail(L('Cortexa Bridge 没有返回事件流', 'Cortexa Bridge did not return an event stream'));
@@ -291,6 +348,8 @@
       let step = 0;
       let terminal = null;
       const pending = [];
+      // 工具结果回传失败要留痕，轮次结束时给用户可见反馈
+      const rpcFailures = [];
 
       const settleTool = async event => {
         const id = String(event.id || '');
@@ -320,7 +379,15 @@
             turnId: turn.turnId || undefined,
             sessionId: conversation,
             conversation
-          }, withTimeout(signal, RPC_TIMEOUT_MS)).catch(() => null)
+          }, withTimeout(signal, RPC_TIMEOUT_MS)).catch(error => {
+            // 回传失败不打断整轮，但必须记录下来，不能静默吞掉
+            rpcFailures.push({
+              id,
+              name,
+              message: errorText(error) || L('未知错误', 'unknown error')
+            });
+            return null;
+          })
         );
       };
 
@@ -397,15 +464,30 @@
       }
       if (terminal.type === 'aborted') throw abortError(terminal.message || undefined);
 
+      // 回传失败要让用户看得见，但整轮不崩掉
+      if (rpcFailures.length) {
+        const names = rpcFailures.map(item => item.name || 'tool').join('、');
+        const note = L(
+          `\n\n> 有 ${rpcFailures.length} 个浏览器工具结果没能回传给本地桥接（${names}），本轮其余内容仍然有效。\n`,
+          `\n\n> ${rpcFailures.length} browser tool result(s) could not be returned to the local bridge (${names}). The rest of this turn is still valid.\n`
+        );
+        answer += note;
+        say({ type: 'delta', text: note });
+      }
+
+      const exhausted = Boolean(terminal.exhausted);
       return {
         answer,
         usage,
         steps,
-        budget: budget || steps,
-        exhausted: Boolean(terminal.exhausted),
+        budget: Number(terminal.budget) || budget || steps || 0,
+        exhausted,
+        // 桥接明确回报步数用尽时，侧边栏才显示「已用满 N 步 · 继续执行」
+        budgetExhausted: exhausted,
         stuck: false,
         context: terminal.context ? terminal.context : context,
-        elapsed: Date.now() - startedAt
+        elapsed: Date.now() - startedAt,
+        rpcErrors: rpcFailures
       };
     } finally {
       if (signal) signal.removeEventListener('abort', onAbort);
@@ -500,29 +582,54 @@
         };
       }
       if (!response.ok) {
-        return { ok: false, error: L(`模型目录接口返回 ${response.status}`, `Models endpoint returned ${response.status}`) };
+        const text = await response.text().catch(() => '');
+        let body = null;
+        try { body = text ? JSON.parse(text) : null; } catch (_) { body = null; }
+        return { ok: false, error: bridgeErrorMessage(response.status, body, text) };
       }
       const data = await response.json().catch(() => null);
       if (!data || !Array.isArray(data.providers)) {
         return { ok: false, error: L('本地桥接返回的模型目录格式不对', 'The bridge returned a malformed model catalog') };
       }
-      const UNDETECTED = /\s*\((not detected|未检测到)\)\s*$/i;
-      const providers = data.providers
-        .filter(p => p && p.id && p.available !== false && !UNDETECTED.test(String(p.name || '')))
-        .map(p => ({ ...p, name: String(p.name || p.id).replace(UNDETECTED, ''), models: Array.isArray(p.models) ? p.models : [] }));
-      return { ok: true, providers, current: data.current || null, note: data.note || '' };
+      return { ok: true, providers: normalizeProviders(data.providers), current: data.current || null, note: data.note || '' };
     } catch (error) {
       return { ok: false, error: L(`连不上 ${config.dshUrl}：${errorText(error)}`, `Cannot reach ${config.dshUrl}: ${errorText(error)}`) };
     }
   }
 
-  self.MAPUS_DSH = {
+  // 手动重新探测后端：桥接侧有 30s 缓存，只有 POST /v1/refresh 能强制重新探测
+  async function refreshProviders(patch) {
+    const config = await resolvePatchedConfig(patch);
+    try {
+      const response = await postJson(config.dshUrl + REFRESH_PATH, config, {}, timeoutSignal(REFRESH_TIMEOUT_MS));
+      if (response.status === 401) return { ok: false, error: L('Token 不正确', 'Invalid token') };
+      if (response.status === 404) {
+        return {
+          ok: false,
+          error: L('本地桥接版本太旧，没有 /v1/refresh：请更新并重启 Cortexa Bridge', 'The bridge is too old (no /v1/refresh): update and restart Cortexa Bridge')
+        };
+      }
+      if (!response.ok) {
+        return { ok: false, error: bridgeErrorMessage(response.status, response.body, response.text) };
+      }
+      const data = response.body;
+      if (!data || !Array.isArray(data.providers)) {
+        return { ok: false, error: L('本地桥接返回的模型目录格式不对', 'The bridge returned a malformed model catalog') };
+      }
+      return { ok: true, providers: normalizeProviders(data.providers), current: data.current || null, refreshed: true };
+    } catch (error) {
+      return { ok: false, error: L(`连不上 ${config.dshUrl}：${errorText(error)}`, `Cannot reach ${config.dshUrl}: ${errorText(error)}`) };
+    }
+  }
+
+  self.CORTEXA_DSH = {
     readConfig,
     run,
     cancel,
     runTool,
     testConnection,
     listModels,
+    refreshProviders,
     conversationId,
     normalizeBase
   };

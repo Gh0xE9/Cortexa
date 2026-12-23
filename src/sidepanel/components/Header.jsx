@@ -26,11 +26,11 @@ export default function Header({ state, store }) {
         </div>
         {state.host ? (
           <span className="cx-site-pill" title={state.tabUrl || state.host}>
-            <span className="cx-dot" data-state={dot} />
-            {state.host}
+            <span className="cx-dot" data-state={dot} aria-hidden="true" />
+            <span className="cx-site-label">{state.host}</span>
           </span>
         ) : (
-          <span className="cx-dot" data-state={dot} />
+          <span className="cx-dot" data-state={dot} aria-hidden="true" />
         )}
       </div>
       <div className="cx-header-actions">

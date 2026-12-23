@@ -7,7 +7,7 @@ const require = createRequire(import.meta.url);
 
 const MODULE_DIRS = [
   process.env.CORTEXA_NODE_MODULES,
-  process.env.MAPUS_NODE_MODULES,
+  process.env.MAPUS_NODE_MODULES, // 旧环境变量名，保留兼容
   path.join(process.cwd(), 'node_modules'),
 ].filter(Boolean);
 

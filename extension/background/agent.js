@@ -1,16 +1,26 @@
 (function () {
   'use strict';
-  if (self.MAPUS_AGENT) return;
+  if (self.CORTEXA_AGENT) return;
 
   const { L, abortError, raceAbort } = self.CORTEXA_COMMON;
 
-  const CONFIG_KEY = 'mapus_agent';
-  const LEGACY_CONFIG_KEY = 'nxe_agent';
-  const SESSIONS_KEY = 'mapus_agent_sessions';
+  const CONFIG_KEY = 'cortexa_agent';
+  // 历史存储键：依次回退读取，读到后迁移到当前键并删除旧键，避免升级后数据失联
+  const LEGACY_CONFIG_KEYS = ['nxe_agent', 'mapus_agent'];
+  const SESSIONS_KEY = 'cortexa_agent_sessions';
+  const LEGACY_SESSIONS_KEYS = ['mapus_agent_sessions'];
   const PROFILES_KEY = 'cortexa_model_profiles';
   const LEGACY_PROFILES_KEY = 'mapus_model_profiles';
   const ACTIVE_PROFILE_KEY = 'cortexa_active_profile';
-  const PORT_NAME = 'mapus-agent';
+  const THEME_KEY = 'cortexa_theme';
+  const LEGACY_THEME_KEYS = ['mapus_theme'];
+  // 备份覆盖的存储键：模型配置、模型档案、会话记录与界面偏好
+  const DATA_BACKUP_KEYS = [
+    CONFIG_KEY, ...LEGACY_CONFIG_KEYS, SESSIONS_KEY, ...LEGACY_SESSIONS_KEYS,
+    PROFILES_KEY, LEGACY_PROFILES_KEY, ACTIVE_PROFILE_KEY,
+    THEME_KEY, ...LEGACY_THEME_KEYS, 'cortexa_lang', 'agent.collapse'
+  ];
+  const PORT_NAME = 'cortexa-agent';
   const MAX_SESSIONS = 50;
   const MAX_MESSAGES = 80;
   const MAX_STORE_BYTES = 4_400_000;
@@ -65,11 +75,22 @@
   }
 
   async function readConfig() {
-    const data = await chrome.storage.local.get([CONFIG_KEY, LEGACY_CONFIG_KEY]);
-    const stored = (data && data[CONFIG_KEY]) || (data && data[LEGACY_CONFIG_KEY]) || {};
-    if (data && !data[CONFIG_KEY] && data[LEGACY_CONFIG_KEY]) {
-      await chrome.storage.local.set({ [CONFIG_KEY]: data[LEGACY_CONFIG_KEY] });
-      await chrome.storage.local.remove(LEGACY_CONFIG_KEY);
+    const keys = [CONFIG_KEY, ...LEGACY_CONFIG_KEYS];
+    const data = await chrome.storage.local.get(keys);
+    let stored = {};
+    let legacyKey = '';
+    for (const key of keys) {
+      if (data && data[key] !== undefined && data[key] !== null) {
+        stored = data[key];
+        legacyKey = key;
+        break;
+      }
+    }
+    if (legacyKey && legacyKey !== CONFIG_KEY) {
+      try {
+        await chrome.storage.local.set({ [CONFIG_KEY]: stored });
+        await chrome.storage.local.remove(legacyKey);
+      } catch (_) { }
     }
     const config = {
       ...DEFAULT_CONFIG,
@@ -186,6 +207,41 @@
     return { error: message };
   }
 
+  // 内部异常名：这类错误常常带着堆栈与本地路径，只给用户可读的提示，不外泄细节
+  const INTERNAL_ERROR_NAMES = ['TypeError', 'ReferenceError', 'SyntaxError', 'RangeError', 'AssertionError'];
+
+  function errorCodeOf(error) {
+    if (!error) return '';
+    return String(error.code || error.name || '');
+  }
+
+  // 只清洗明显的本地路径，避免把桥接地址之类的正常 URL 一起抹掉
+  function scrubLocalPaths(text) {
+    return String(text || '')
+      .replace(/(^|[\s'"(])((?:[A-Za-z]:\\|\/(?:Users|home|Applications|opt|var|tmp|private)\/)[^\s'"<>|)]+)/g, '$1[local path]');
+  }
+
+  function readableError(error) {
+    const raw = (error && error.message) || String(error || '');
+    const name = (error && error.name) || '';
+    const code = errorCodeOf(error);
+    if (INTERNAL_ERROR_NAMES.includes(name)) {
+      const tag = code || name;
+      return L(
+        `内部错误，请重试${tag ? `（${tag}）` : ''}；若反复出现请重新加载扩展。`,
+        `Internal error, please retry${tag ? ` (${tag})` : ''}; reload the extension if it keeps happening.`
+      );
+    }
+    const detail = scrubLocalPaths(raw);
+    // 通用 Error 没有信息量，不作为「错误码」拼到文案里
+    const tag = code && code !== 'Error' ? code : '';
+    if (/fetch|network|econn|enotfound|eai_again|etimedout|socket|timeout|dns/i.test(`${code} ${name} ${raw}`)) {
+      const suffix = tag ? ` (${tag})` : '';
+      return L(`网络请求失败${suffix}：${detail}`, `Network request failed${suffix}: ${detail}`);
+    }
+    return tag && detail && !detail.includes(tag) ? `${detail}（${tag}）` : detail;
+  }
+
   async function currentTab(tabId) {
     const tab = await resolveTab(tabId);
     if (!tab || tab.id === undefined) throw new Error(L('没有可用的标签页', 'No tab available'));
@@ -193,7 +249,7 @@
   }
 
   function browserBlocked() {
-    if (!self.MAPUS_BROWSER) return L('浏览器控制模块未就绪，请重新加载扩展', 'Browser control module is not ready; reload the extension');
+    if (!self.CORTEXA_BROWSER) return L('浏览器控制模块未就绪，请重新加载扩展', 'Browser control module is not ready; reload the extension');
     return '';
   }
 
@@ -217,7 +273,7 @@
   async function inPage(name, tabId, args) {
     const ready = await pageTab(tabId);
     if (ready.error) return ready;
-    const func = self.MAPUS_PAGEFN && self.MAPUS_PAGEFN[name];
+    const func = self.CORTEXA_PAGEFN && self.CORTEXA_PAGEFN[name];
     if (typeof func !== 'function') return { error: L('页面侧函数未就绪，请重新加载扩展', 'Page helpers are not ready; reload the extension') };
     try {
       const [entry] = await chrome.scripting.executeScript({
@@ -390,13 +446,13 @@
         const action = params.action || 'list';
         if (action === 'open') {
           const url = params.url ? navigationUrl(params.url, { allowBlank: true }) : 'about:blank';
-          return await self.MAPUS_BROWSER.tabs(null, { action, url, active: params.active !== false });
+          return await self.CORTEXA_BROWSER.tabs(null, { action, url, active: params.active !== false });
         }
         if (action === 'list') {
           const tab = await resolveTab(params.tabId);
-          return await self.MAPUS_BROWSER.tabs(tab ? tab.id : null, { action });
+          return await self.CORTEXA_BROWSER.tabs(tab ? tab.id : null, { action });
         }
-        return await self.MAPUS_BROWSER.tabs(params.tabId, { action, targetTabId: params.targetTabId });
+        return await self.CORTEXA_BROWSER.tabs(params.tabId, { action, targetTabId: params.targetTabId });
       })
     },
     {
@@ -415,7 +471,7 @@
       run: params => withBrowser(async () => {
         const tab = await currentTab(params.tabId);
         const url = params.url ? navigationUrl(params.url) : '';
-        return await self.MAPUS_BROWSER.go(tab.id, {
+        return await self.CORTEXA_BROWSER.go(tab.id, {
           action: params.action, url, hard: params.hard === true, settleMs: params.settleMs
         });
       })
@@ -432,7 +488,7 @@
       },
       run: params => withBrowser(async () => {
         const tab = await currentTab(params.tabId);
-        return await self.MAPUS_BROWSER.snapshot(tab.id, params.limit);
+        return await self.CORTEXA_BROWSER.snapshot(tab.id, params.limit);
       })
     },
     {
@@ -450,7 +506,7 @@
       },
       run: params => withBrowser(async () => {
         const tab = await currentTab(params.tabId);
-        return await self.MAPUS_BROWSER.click(tab.id, params.selector || params.ref, {
+        return await self.CORTEXA_BROWSER.click(tab.id, params.selector || params.ref, {
           button: params.button, clickCount: params.clickCount
         });
       })
@@ -472,7 +528,7 @@
       run: params => withBrowser(async () => {
         const tab = await currentTab(params.tabId);
         if (!params.selector && !params.ref) return fail('需要 selector 或 ref');
-        return await self.MAPUS_BROWSER.type(tab.id, params);
+        return await self.CORTEXA_BROWSER.type(tab.id, params);
       })
     },
     {
@@ -490,7 +546,7 @@
       },
       run: params => withBrowser(async () => {
         const tab = await currentTab(params.tabId);
-        return await self.MAPUS_BROWSER.key(tab.id, params);
+        return await self.CORTEXA_BROWSER.key(tab.id, params);
       })
     },
     {
@@ -510,7 +566,7 @@
       },
       run: params => withBrowser(async () => {
         const tab = await currentTab(params.tabId);
-        return await self.MAPUS_BROWSER.scroll(tab.id, params);
+        return await self.CORTEXA_BROWSER.scroll(tab.id, params);
       })
     },
     {
@@ -524,7 +580,7 @@
       run: params => withBrowser(async () => {
         const tab = await currentTab(params.tabId);
         if (!params.selector && !params.ref) return fail('需要 selector 或 ref');
-        return await self.MAPUS_BROWSER.hover(tab.id, params.selector || params.ref);
+        return await self.CORTEXA_BROWSER.hover(tab.id, params.selector || params.ref);
       })
     },
     {
@@ -542,7 +598,7 @@
       },
       run: params => withBrowser(async () => {
         const tab = await currentTab(params.tabId);
-        return await self.MAPUS_BROWSER.select(tab.id, params);
+        return await self.CORTEXA_BROWSER.select(tab.id, params);
       })
     },
     {
@@ -555,7 +611,7 @@
       },
       run: params => withBrowser(async () => {
         const tab = await currentTab(params.tabId);
-        return await self.MAPUS_BROWSER.screenshot(tab.id, { fullPage: params.fullPage === true });
+        return await self.CORTEXA_BROWSER.screenshot(tab.id, { fullPage: params.fullPage === true });
       })
     },
     {
@@ -572,7 +628,7 @@
       },
       run: params => withBrowser(async () => {
         const tab = await currentTab(params.tabId);
-        return await self.MAPUS_BROWSER.network(tab.id, params);
+        return await self.CORTEXA_BROWSER.network(tab.id, params);
       })
     },
     {
@@ -588,7 +644,7 @@
       },
       run: params => withBrowser(async () => {
         const tab = await currentTab(params.tabId);
-        return await self.MAPUS_BROWSER.console(tab.id, params);
+        return await self.CORTEXA_BROWSER.console(tab.id, params);
       })
     },
     {
@@ -609,7 +665,7 @@
       },
       run: params => withBrowser(async () => {
         const tab = await currentTab(params.tabId);
-        return await self.MAPUS_BROWSER.waitFor(tab.id, params);
+        return await self.CORTEXA_BROWSER.waitFor(tab.id, params);
       })
     },
     {
@@ -626,7 +682,7 @@
       },
       run: params => withBrowser(async () => {
         const tab = await currentTab(params.tabId);
-        const value = await self.MAPUS_BROWSER.evaluate(tab.id, params.expression, {
+        const value = await self.CORTEXA_BROWSER.evaluate(tab.id, params.expression, {
           awaitPromise: params.awaitPromise !== false
         });
         let text;
@@ -653,7 +709,7 @@
       },
       run: params => withBrowser(async () => {
         const tab = await currentTab(params.tabId);
-        return await self.MAPUS_BROWSER.upload(tab.id, params);
+        return await self.CORTEXA_BROWSER.upload(tab.id, params);
       })
     },
     {
@@ -671,7 +727,7 @@
       },
       run: params => withBrowser(async () => {
         const tab = await currentTab(params.tabId);
-        return await self.MAPUS_BROWSER.dialog(tab.id, params);
+        return await self.CORTEXA_BROWSER.dialog(tab.id, params);
       })
     },
     {
@@ -698,7 +754,7 @@
       },
       run: params => withBrowser(async () => {
         const tab = await currentTab(params.tabId);
-        return await self.MAPUS_BROWSER.emulation(tab.id, params);
+        return await self.CORTEXA_BROWSER.emulation(tab.id, params);
       })
     },
     {
@@ -778,6 +834,34 @@
 
   const TOOL_MAP = new Map(TOOL_SPECS.map(spec => [spec.name, spec]));
 
+  // MCP 工具注解：Codex 等客户端要求四个提示字段齐全，缺一个就会拒绝所有工具调用
+  const TOOL_ANNOTATIONS = {
+    page_context: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+    dom_query: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+    page_text: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+    page_storage: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+    collect_endpoints: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+    browser_snapshot: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+    browser_network: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+    browser_console: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+    browser_wait: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+    browser_screenshot: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+    browser_tabs: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: true },
+    browser_navigate: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
+    browser_click: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
+    browser_type: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
+    browser_key: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
+    browser_scroll: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
+    browser_hover: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
+    browser_select: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
+    browser_upload: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
+    browser_dialog: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
+    browser_emulate: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
+    browser_eval: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
+    probe_http: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true }
+  };
+  const DEFAULT_ANNOTATIONS = { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true };
+
   function toolSchema() {
     return TOOL_SPECS.map(spec => ({
       type: 'function',
@@ -797,7 +881,8 @@
     return TOOL_SPECS.map(spec => ({
       name: spec.name,
       description: spec.description,
-      parameters: JSON.parse(JSON.stringify(spec.parameters))
+      parameters: JSON.parse(JSON.stringify(spec.parameters)),
+      annotations: { ...(TOOL_ANNOTATIONS[spec.name] || DEFAULT_ANNOTATIONS) }
     }));
   }
 
@@ -813,7 +898,7 @@
 
   async function hintToolCursor(name, params) {
     const factory = TOOL_CURSOR_LABELS[name];
-    const browser = self.MAPUS_BROWSER;
+    const browser = self.CORTEXA_BROWSER;
     if (!factory || !browser || typeof browser.cursor !== 'function') return;
     try {
       const tab = await resolveTab(params && params.tabId);
@@ -1704,8 +1789,20 @@
   async function readSessionStore() {
     let raw = null;
     try {
-      const data = await chrome.storage.local.get(SESSIONS_KEY);
-      raw = data && data[SESSIONS_KEY];
+      const keys = [SESSIONS_KEY, ...LEGACY_SESSIONS_KEYS];
+      const data = await chrome.storage.local.get(keys);
+      for (const key of keys) {
+        if (data && data[key] !== undefined && data[key] !== null) {
+          raw = data[key];
+          if (key !== SESSIONS_KEY) {
+            try {
+              await chrome.storage.local.set({ [SESSIONS_KEY]: raw });
+              await chrome.storage.local.remove(key);
+            } catch (_) { }
+          }
+          break;
+        }
+      }
     } catch (_) { raw = null; }
     const store = raw && typeof raw === 'object' && raw.items && typeof raw.items === 'object'
       ? raw
@@ -1759,8 +1856,16 @@
     return textEncoder.encode(JSON.stringify(value)).length;
   }
 
-  async function saveSession(session) {
-    if (!session || !session.id) return { ok: false, error: L('缺少会话标识', 'Missing session id') };
+  // 会话写入串行化：同一时间只有一个保存任务在读改写，其余排队，避免并发保存互相覆盖、抹掉别的会话消息
+  let saveQueue = Promise.resolve();
+
+  function queueWrite(task) {
+    const result = saveQueue.then(() => task());
+    saveQueue = result.then(() => { }, () => { });
+    return result;
+  }
+
+  async function writeSession(session) {
     const store = await readSessionStore();
     const id = String(session.id);
     const prev = store.items[id] || {};
@@ -1800,22 +1905,31 @@
     return { ok: true, id, meta: sessionMeta(next), session: next };
   }
 
+  async function saveSession(session) {
+    if (!session || !session.id) return { ok: false, error: L('缺少会话标识', 'Missing session id') };
+    return await queueWrite(() => writeSession(session));
+  }
+
   async function deleteSession(id) {
-    const store = await readSessionStore();
     const key = String(id || '');
-    delete store.items[key];
-    store.order = store.order.filter(item => item !== key);
-    await chrome.storage.local.set({ [SESSIONS_KEY]: store });
-    return { ok: true, id: key };
+    return await queueWrite(async () => {
+      const store = await readSessionStore();
+      delete store.items[key];
+      store.order = store.order.filter(item => item !== key);
+      await chrome.storage.local.set({ [SESSIONS_KEY]: store });
+      return { ok: true, id: key };
+    });
   }
 
   async function clearSiteSessions(site) {
-    const store = await readSessionStore();
-    const kept = store.order.filter(id => (store.items[id] || {}).site !== site);
-    for (const id of store.order) if (!kept.includes(id)) delete store.items[id];
-    store.order = kept;
-    await chrome.storage.local.set({ [SESSIONS_KEY]: store });
-    return { ok: true, site, keep: kept.length };
+    return await queueWrite(async () => {
+      const store = await readSessionStore();
+      const kept = store.order.filter(id => (store.items[id] || {}).site !== site);
+      for (const id of store.order) if (!kept.includes(id)) delete store.items[id];
+      store.order = kept;
+      await chrome.storage.local.set({ [SESSIONS_KEY]: store });
+      return { ok: true, site, keep: kept.length };
+    });
   }
 
   let liveRuns = 0;
@@ -1845,10 +1959,10 @@
 
   async function runConversation({ tabId, messages, sessionId, signal, emit, confirm }) {
     const config = await readConfig();
-    if (config.backend === 'dsh' && self.MAPUS_DSH) {
-      return await self.MAPUS_DSH.run({ tabId, messages, sessionId, emit, signal, confirm, confirmRisky: config.confirmRisky, approvalMode: config.approvalMode });
+    if (config.backend === 'dsh' && self.CORTEXA_DSH) {
+      return await self.CORTEXA_DSH.run({ tabId, messages, sessionId, emit, signal, confirm, confirmRisky: config.confirmRisky, approvalMode: config.approvalMode });
     }
-    if (config.backend === 'dsh' && !self.MAPUS_DSH) {
+    if (config.backend === 'dsh' && !self.CORTEXA_DSH) {
       throw new Error(L('Cortexa Bridge 本地桥接模块未加载，请重新加载扩展', 'The Cortexa Bridge module is not loaded; reload the extension'));
     }
     return await converse({ tabId, messages, signal, emit, confirm, confirmRisky: config.confirmRisky, approvalMode: config.approvalMode });
@@ -1920,7 +2034,7 @@
       const controller = new AbortController();
       runs.set(requestId, controller);
       runStarted();
-      const browser = self.MAPUS_BROWSER;
+      const browser = self.CORTEXA_BROWSER;
       const runToken = browser && typeof browser.beginRun === 'function' ? browser.beginRun() : null;
       let cursorPhase = '';
       let activeCursorTabId = null;
@@ -1965,10 +2079,10 @@
             return requestConfirm(requestId, controller.signal, info);
           }
         });
-        post({ type: 'done', requestId, answer: result.answer, usage: result.usage, context: result.context, steps: result.steps, budget: result.budget, exhausted: result.exhausted, stuck: result.stuck });
+        post({ type: 'done', requestId, answer: result.answer, usage: result.usage, context: result.context, steps: result.steps, budget: result.budget, exhausted: result.exhausted, budgetExhausted: result.budgetExhausted === true, stuck: result.stuck });
       } catch (error) {
         if ((error && error.name === 'AbortError') || controller.signal.aborted) post({ type: 'aborted', requestId });
-        else post({ type: 'error', requestId, message: (error && error.message) || String(error) });
+        else post({ type: 'error', requestId, message: readableError(error) });
       } finally {
         for (const entry of [...confirms.values()]) {
           if (entry.requestId === requestId) entry.reject(abortError());
@@ -2013,19 +2127,27 @@
             const active = await readConfig();
             const patch = message.patch || null;
             const backend = patch && patch.backend ? patch.backend : active.backend;
-            if (backend === 'dsh' && self.MAPUS_DSH) {
-              sendResponse(await self.MAPUS_DSH.testConnection(patch));
+            if (backend === 'dsh' && self.CORTEXA_DSH) {
+              sendResponse(await self.CORTEXA_DSH.testConnection(patch));
               return;
             }
             sendResponse(await testConnection(patch));
             return;
           }
           case 'AGENT_DSH_MODELS': {
-            if (!self.MAPUS_DSH) {
+            if (!self.CORTEXA_DSH) {
               sendResponse({ ok: false, error: L('Cortexa Bridge 本地桥接模块未加载，请重新加载扩展', 'The Cortexa Bridge module is not loaded; reload the extension') });
               return;
             }
-            sendResponse(await self.MAPUS_DSH.listModels(message.patch || null));
+            sendResponse(await self.CORTEXA_DSH.listModels(message.patch || null));
+            return;
+          }
+          case 'AGENT_DSH_REFRESH': {
+            if (!self.CORTEXA_DSH) {
+              sendResponse({ ok: false, error: L('Cortexa Bridge 本地桥接模块未加载，请重新加载扩展', 'The Cortexa Bridge module is not loaded; reload the extension') });
+              return;
+            }
+            sendResponse(await self.CORTEXA_DSH.refreshProviders(message.patch || null));
             return;
           }
           case 'AGENT_PROFILES_LIST': {
@@ -2056,7 +2178,7 @@
           case 'AGENT_PICKER_START': {
             const ready = await pageTab(message.tabId);
             if (ready.error) { sendResponse({ ok: false, error: ready.error }); return; }
-            const fn = self.MAPUS_PAGEFN && self.MAPUS_PAGEFN.elementPicker;
+            const fn = self.CORTEXA_PAGEFN && self.CORTEXA_PAGEFN.elementPicker;
             if (typeof fn !== 'function') { sendResponse({ ok: false, error: L('元素选取器未就绪，请重新加载扩展', 'Element picker is not ready; reload the extension') }); return; }
             if (activePickerTabId && activePickerTabId !== ready.tab.id) {
               try {
@@ -2079,7 +2201,7 @@
           case 'AGENT_PICKER_STOP': {
             const targetId = message.tabId || activePickerTabId;
             activePickerTabId = null;
-            const fn = self.MAPUS_PAGEFN && self.MAPUS_PAGEFN.elementPicker;
+            const fn = self.CORTEXA_PAGEFN && self.CORTEXA_PAGEFN.elementPicker;
             if (targetId && typeof fn === 'function') {
               try {
                 const tab = await resolveTab(targetId);
@@ -2121,6 +2243,56 @@
             sendResponse(await clearSiteSessions(String(message.site || '')));
             return;
           }
+          case 'AGENT_DATA_EXPORT': {
+            const raw = await chrome.storage.local.get(DATA_BACKUP_KEYS);
+            const data = {};
+            for (const key of DATA_BACKUP_KEYS) {
+              if (raw && raw[key] !== undefined) data[key] = raw[key];
+            }
+            sendResponse({
+              ok: true,
+              payload: {
+                app: 'cortexa',
+                format: 1,
+                exportedAt: new Date().toISOString(),
+                extensionVersion: (chrome.runtime.getManifest && chrome.runtime.getManifest().version) || '0.0.0',
+                data
+              }
+            });
+            return;
+          }
+          case 'AGENT_DATA_IMPORT': {
+            const incoming = message.payload && message.payload.data;
+            if (!incoming || typeof incoming !== 'object' || Array.isArray(incoming)) {
+              sendResponse({ ok: false, error: L('备份文件格式不正确', 'Invalid backup file') });
+              return;
+            }
+            const patch = {};
+            for (const key of DATA_BACKUP_KEYS) {
+              if (Object.prototype.hasOwnProperty.call(incoming, key)) patch[key] = incoming[key];
+            }
+            // 旧键归一：历史备份里的旧存储键自动映射到当前键
+            const alias = {
+              nxe_agent: CONFIG_KEY,
+              mapus_agent: CONFIG_KEY,
+              mapus_agent_sessions: SESSIONS_KEY,
+              mapus_theme: THEME_KEY,
+              mapus_model_profiles: PROFILES_KEY
+            };
+            for (const key of Object.keys(patch)) {
+              const target = alias[key];
+              if (!target) continue;
+              if (patch[target] === undefined) patch[target] = patch[key];
+              delete patch[key];
+            }
+            if (!Object.keys(patch).length) {
+              sendResponse({ ok: false, error: L('备份文件里没有可恢复的数据', 'No restorable data in the backup') });
+              return;
+            }
+            await chrome.storage.local.set(patch);
+            sendResponse({ ok: true, restored: Object.keys(patch) });
+            return;
+          }
           case 'AGENT_SESSION_CLEAR_ALL': {
             await chrome.storage.local.set({ [SESSIONS_KEY]: { v: 1, order: [], items: {} } });
             sendResponse({ ok: true });
@@ -2130,13 +2302,13 @@
             sendResponse({ ok: false, error: L('未知指令', 'Unknown command') });
         }
       } catch (error) {
-        sendResponse({ ok: false, error: error.message || String(error) });
+        sendResponse({ ok: false, error: readableError(error) });
       }
     })();
     return true;
   });
 
-  self.MAPUS_AGENT = {
+  self.CORTEXA_AGENT = {
     readConfig,
     publicConfig,
     buildContext,
@@ -2151,6 +2323,7 @@
     listSessions,
     loadSession,
     saveSession,
-    deleteSession
+    deleteSession,
+    defaultSystemPrompt: DEFAULT_SYSTEM_PROMPT
   };
 })();

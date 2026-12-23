@@ -10,7 +10,7 @@
 
 [English](README.md) | **简体中文**
 
-[![Version](https://img.shields.io/badge/version-0.0.3-4F5BD5?style=flat-square)](https://github.com/Gh0xE9/Cortexa/releases)
+[![Version](https://img.shields.io/badge/version-0.0.4-4F5BD5?style=flat-square)](https://github.com/Gh0xE9/Cortexa/releases)
 [![Chrome](https://img.shields.io/badge/Chrome-%E2%89%A5%20120-0EA5E9?style=flat-square)](https://developer.chrome.com/docs/extensions/reference/api/sidePanel)
 [![Manifest](https://img.shields.io/badge/Manifest-V3-10B981?style=flat-square)](extension/manifest.json)
 [![License](https://img.shields.io/badge/License-MIT-111827?style=flat-square)](LICENSE)
@@ -18,16 +18,20 @@
 </div>
 
 <p align="center">
-  <img src="docs/screenshots/hero-workspace.jpg" alt="Cortexa v0.0.3 — 看得见每一步操作的 AI 浏览器智能体" width="100%" />
+  <img src="docs/screenshots/hero-workspace.jpg" alt="Cortexa v0.0.4 — 看得见每一步操作的 AI 浏览器智能体" width="100%" />
 </p>
 
 ---
 
-## v0.0.3 重磅更新
+## v0.0.4 重磅更新
 
-- **macOS 风格虚拟鼠标（平稳常驻）**：每次对话启动后立即出现在页面上，并全程常驻直至本轮结束，**平稳不晃动**。指针旁实时显示毛玻璃状态标签（`正在思考…`、`正在查看页面 DOM`、`点击元素`、`正在输入内容`、`正在滚动页面`、`正在回复…` 等），支持点击按压与波纹反馈、目标元素高亮框、页面跳转后自动续显，以及截图前自动隐藏并恢复。
-- **类 F12 网页元素选取器**：在输入框底部一键点击 **「选元素」**，完整还原 Chrome DevTools 盒模型高亮配色（**Content 蓝 / Padding 绿 / Border 黄 / Margin 橙**）、**Flex / Grid** 紫色虚线容器与子项框、四向虚线参考线，以及自适应深浅色的尺寸信息提示条。支持同源 `iframe`，按 `Esc` 或右键随时取消。
-- **结构化元素上下文注入**：选中后以紧凑徽标附着在输入框与消息卡片中（完整兼容排队、插队、重试与会话持久化），自动将标签、唯一 CSS 选择器、文本、属性、坐标尺寸、页面 URL 与 HTML 片段结构化传给模型，内置模型与 `cortexa-bridge` 本地桥接均可直接精准操作。
+- **全局统一叫 Cortexa**：旧产品名 `mapus` 已彻底清除 —— 存储键、后台全局对象、端口名、桥接请求头与 LICENSE 全部改为 Cortexa。首次启动会自动迁移旧数据，模型配置与会话记录不会因为改名而丢失。
+- **本地桥接真正打通各家 CLI**：MCP 工具补齐了标准注解，**Codex CLI** 不再静默拒绝全部浏览器工具调用；工具结果不再因为回传超时过短而丢失；CLI 正常退出却没说话时，现在会给出明确错误而不是一条空白回复；**Grok / DeepSeek** 也改成了逐字流式输出，与内置后端保持一致。
+- **系统提示词在桥接模式下也生效**：设置里写的提示词现在会真正传给 Claude Code / Codex / Grok / DeepSeek，不再被悄悄丢弃。
+- **导出 / 导入备份**：设置页 → **本地数据与关于** → **导出备份 / 导入备份**，把模型配置、模型档案与全部会话存成一个 JSON 文件，随时恢复。
+- **扩展 ID 可固定**：`npm run key:dev` 会把扩展 ID 钉在一个固定公钥上，重建或换目录加载都不会再让本地数据失联。
+- **侧边栏更干净**：底部与消息区重复的「第 1 / 150 步 · 执行中」已移除；中文排版做了整体优化（CJK 与拉丁自动留白、真正的标题层级、二级文字对比度提升）。
+- **发布包结构修正**：Chrome Web Store 上传包现在把 `manifest.json` 放在压缩包根目录，可直接上传。
 
 ---
 
@@ -87,7 +91,7 @@
 ## 快速开始
 
 ### 方式一：从 GitHub Releases 直接安装（推荐）
-1. 前往 [GitHub Releases](https://github.com/Gh0xE9/Cortexa/releases) 下载 `cortexa-0.0.3.zip` 并解压。
+1. 前往 [GitHub Releases](https://github.com/Gh0xE9/Cortexa/releases) 下载 `cortexa-0.0.4.zip` 并解压。
 2. 在 Chrome 地址栏打开 `chrome://extensions`，打开右上角 **开发者模式**。
 3. 点击 **加载已解压的扩展程序**，选择解压后的目录。
 4. 点击浏览器右上角 **Cortexa** 图标打开侧边栏，点击齿轮进入设置页配置模型或本地桥接即可使用。
@@ -105,11 +109,34 @@ npm test
 
 在 `chrome://extensions` 中加载项目根目录下的 `dist/`（或 `extension/`）文件夹即可运行。
 
-打包发布压缩包（生成 `release/cortexa-0.0.3.zip` 与 `release/cortexa-bridge-0.0.3.zip`）：
+打包发布压缩包（生成 `release/cortexa-0.0.4.zip` 与 `release/cortexa-bridge-0.0.4.zip`）：
 
 ```bash
 npm run pack:min
 ```
+
+### 扩展 ID 与本地数据安全
+
+**加载方式决定扩展 ID，也决定数据存在哪里。** Chrome 对「加载已解压的扩展程序」用**目录绝对路径**推导扩展 ID：重建到另一个目录，Chrome 就把它当成*另一个扩展*，配上一个全新的 `chrome.storage.local` 命名空间 —— 配置、模型档案与会话记录像凭空消失（其实还留在旧 ID 下）。
+
+| 安装方式 | 扩展 ID | 本地数据 |
+| --- | --- | --- |
+| 官方发布 zip | 由发布公钥固定 | 重建后依然稳定 |
+| `加载已解压的扩展程序` → `dist/` | 由目录绝对路径推导 | 绑定在那一个路径上 |
+| 执行 `npm run key:dev` 后再加载 | 由 `manifest.key` 固定 | 永久稳定 |
+
+一次性固定，之后 ID 再也不会变：
+
+```bash
+npm run key:id    # 查看当前扩展 ID，以及是否已固定
+npm run key:dev   # 固定 ID：把公钥写入 extension/manifest.json
+```
+
+`npm run key:dev` 会把开发私钥保存在仓库之外的 `~/.cortexa/cortexa-dev.pem`，而 `extension/manifest.json` 里只写入**公钥**（公钥不是机密，可以进版本库），于是 `extension/` 与 `dist/` 共享同一个 ID。
+
+> 固定 ID 会**变化一次**。请先「导出备份」再固定，之后再「导入备份」，否则旧历史会留在旧 ID 下。
+
+**重建之前先备份。** 设置页 → **本地数据与关于** → **导出备份**，把模型配置、模型档案与全部会话存成一个 JSON 文件；换浏览器、重装扩展或固定 ID 之后，用 **导入备份** 一键恢复。
 
 ---
 
@@ -126,7 +153,7 @@ npm run pack:min
 - **Grok (xAI)**（通过 `XAI_API_KEY`）
 - **DeepSeek**（通过 `DEEPSEEK_API_KEY`）
 
-打开 **设置 -> 模型与接口 -> 本地桥接**，下载 `cortexa-bridge-0.0.3.zip` 或直接复制页面里的**一键自动配置提示词**发给 Claude Code / Codex / Cursor，随后将返回的桥地址与 Token 填入即可。
+打开 **设置 -> 模型与接口 -> 本地桥接**，下载 `cortexa-bridge-0.0.4.zip` 或直接复制页面里的**一键自动配置提示词**发给 Claude Code / Codex / Cursor，随后将返回的桥地址与 Token 填入即可。
 
 也可以在仓库内直接启动：
 

@@ -4,12 +4,45 @@ import path from 'node:path';
 import readline from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import { formatPrompt } from '../prompt.mjs';
-import { spawnCli, killTree, probeCli, validateModelId, getCliWorkspace } from '../spawn.mjs';
+import { spawnCli, killTree, probeCli, validateModelId, getCliWorkspace, cliTimeoutMs, describeSpawnError } from '../spawn.mjs';
 import { BridgeError, abortError } from '../errors.mjs';
 
 const MCP_SCRIPT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../mcp-server.mjs');
 const CLAUDE_BIN = process.env.CLAUDE_BIN || (process.platform === 'win32' ? 'claude.cmd' : 'claude');
 const SESSION_ID_RE = /^[\w-]{1,200}$/;
+// Claude Code 内建工具不经过扩展侧的风险确认门：读本机文件、抓外网页面都不能开
+const DISALLOWED_TOOLS = [
+  'Bash',
+  'Read',
+  'Edit',
+  'Write',
+  'NotebookEdit',
+  'Glob',
+  'Grep',
+  'WebFetch',
+  'WebSearch',
+  'Task',
+  'Agent',
+  'Skill',
+  'SlashCommand',
+  'Artifact'
+].join(',');
+
+export function buildClaudeArgs({ model, resumeId, mcpFile }) {
+  const args = [
+    '-p',
+    '--output-format', 'stream-json',
+    '--verbose',
+    '--include-partial-messages',
+    '--permission-mode', 'bypassPermissions',
+    '--strict-mcp-config',
+    '--mcp-config', mcpFile,
+    '--disallowedTools', DISALLOWED_TOOLS
+  ];
+  if (model) args.push('--model', model);
+  if (resumeId) args.push('--resume', resumeId);
+  return args;
+}
 
 export const claudeAdapter = {
   id: 'claude',
@@ -27,7 +60,7 @@ export const claudeAdapter = {
     ];
   },
 
-  async run({ prompt, history, context, model, externalSessionId, turnId, turnSecret, bridgeUrl, emit, signal }) {
+  async run({ prompt, systemPrompt, history, context, model, externalSessionId, turnId, turnSecret, bridgeUrl, emit, signal }) {
     validateModelId(model);
     if (signal && signal.aborted) throw abortError();
     const resumeId = externalSessionId && SESSION_ID_RE.test(externalSessionId) ? externalSessionId : '';
@@ -58,41 +91,39 @@ export const claudeAdapter = {
       throw new BridgeError(`Failed to write MCP config: ${err.message}`, 'mcp_config_failed');
     }
 
-    const args = [
-      '-p',
-      '--output-format', 'stream-json',
-      '--verbose',
-      '--include-partial-messages',
-      '--permission-mode', 'bypassPermissions',
-      '--strict-mcp-config',
-      '--mcp-config', mcpFile,
-      '--disallowedTools', 'Bash,Edit,Write,NotebookEdit'
-    ];
-    if (model) args.push('--model', model);
-    if (resumeId) args.push('--resume', resumeId);
+    const args = buildClaudeArgs({ model, resumeId, mcpFile });
 
-    const fullPrompt = formatPrompt(prompt, context, history, Boolean(resumeId));
+    const fullPrompt = formatPrompt(prompt, context, history, Boolean(resumeId), systemPrompt);
 
+    const timeoutMs = cliTimeoutMs();
     return await new Promise((resolve, reject) => {
       let child;
       try {
         child = spawnCli(CLAUDE_BIN, args, { stdio: ['pipe', 'pipe', 'pipe'], cwd });
       } catch (err) {
         cleanupTmp();
-        reject(new BridgeError(`Failed to start Claude Code: ${err.message}`, 'spawn_failed'));
+        reject(describeSpawnError(err, { bin: CLAUDE_BIN, label: 'Claude Code', envVar: 'CLAUDE_BIN' }));
         return;
       }
 
       let settled = false;
+      let timedOut = false;
       const finish = (fn, value) => {
         if (settled) return;
         settled = true;
+        clearTimeout(timer);
         if (signal) signal.removeEventListener('abort', onAbort);
         cleanupTmp();
         fn(value);
       };
       const onAbort = () => killTree(child);
       if (signal) signal.addEventListener('abort', onAbort, { once: true });
+
+      // 单次运行超时：CLI 卡死时不能把侧边栏一直挂着
+      const timer = setTimeout(() => {
+        timedOut = true;
+        killTree(child);
+      }, timeoutMs);
 
       let answer = '';
       let stderr = '';
@@ -148,10 +179,14 @@ export const claudeAdapter = {
       });
 
       child.on('error', err => {
-        finish(reject, new BridgeError(`Failed to start Claude Code: ${err.message}`, 'spawn_failed'));
+        finish(reject, describeSpawnError(err, { bin: CLAUDE_BIN, label: 'Claude Code', envVar: 'CLAUDE_BIN' }));
       });
 
       child.on('close', code => {
+        if (timedOut) {
+          finish(reject, new BridgeError(`Claude Code timed out after ${Math.round(timeoutMs / 1000)}s`, 'cli_timeout'));
+          return;
+        }
         if (signal && signal.aborted) {
           finish(reject, abortError());
           return;
@@ -166,6 +201,13 @@ export const claudeAdapter = {
             finish(reject, new BridgeError(`Claude Code exited with code ${code}: ${detail}`, 'cli_exit'));
             return;
           }
+          // 退出码 0 却一个字都没有：多半是 CLI 版本不兼容或模型名不存在
+          const detail = stderr.trim().slice(0, 300);
+          finish(reject, new BridgeError(
+            `Claude Code exited with code 0 but produced no output.${detail ? ` stderr: ${detail}` : ''} Check that the CLI version is compatible with the bridge and that the model name exists.`,
+            'cli_empty_output'
+          ));
+          return;
         }
         finish(resolve, { answer, usage, externalSessionId: capturedSession });
       });

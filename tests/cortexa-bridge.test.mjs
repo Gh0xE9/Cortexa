@@ -107,7 +107,7 @@ test('health reports protocol v2 and package version without auth', async () => 
     assert.equal(health.name, 'cortexa-bridge');
     assert.equal(health.protocol, 2);
     assert.equal(health.version, PKG.version);
-    assert.equal(health.version, '0.0.3');
+    assert.equal(health.version, '0.0.4');
     assert.equal(health.authRequired, true);
     assert.equal(typeof health.uptimeMs, 'number');
   } finally {
@@ -548,8 +548,13 @@ test('codex args: read-only sandbox, stdin prompt, per-turn secret, no double qu
   assert.ok(!fresh.some(a => /CORTEXA_BRIDGE_TOKEN/.test(a)));
   assert.ok(fresh.some(a => /^mcp_servers\.cortexa\.args=\['.+mcp-server\.mjs'\]$/.test(a)));
 
+  // Codex 每个 MCP server 单独问一次是否批准工具调用，approval_policy=never 关不掉
+  assert.ok(fresh.some(a => a === "mcp_servers.cortexa.default_tools_approval_mode='approve'"));
+
   const resumed = buildCodexArgs({ model: '', externalSessionId: 'thread-123', turnId: 't', turnSecret: 's', bridgeUrl: 'u' });
-  assert.deepEqual(resumed.slice(-3), ['resume', 'thread-123', '-']);
+  // resume 是 exec 的子命令，必须紧跟在 exec 后面（codex exec resume <session-id> -）
+  assert.deepEqual(resumed.slice(0, 2), ['exec', 'resume']);
+  assert.deepEqual(resumed.slice(-2), ['thread-123', '-']);
 });
 
 test('mcp-server: protocol negotiation, parse errors, tools/list and tools/call via per-turn secret', async () => {

@@ -194,7 +194,6 @@ export default function Composer({ state, store, draft, onDraftConsumed }) {
     return false;
   };
 
-  const step = state.step;
   const exhausted = state.exhausted && !state.streaming ? state.exhausted : null;
   const activeProfile = profiles.find(p => p.id === state.activeProfileId);
   const activeProfileModels = activeProfile && Array.isArray(activeProfile.models) && activeProfile.models.length
@@ -269,21 +268,10 @@ export default function Composer({ state, store, draft, onDraftConsumed }) {
         </div>
       ) : null}
 
-      {(state.error || state.streaming || exhausted || !ready) ? (
+      {(state.error || (!state.streaming && (exhausted || !ready))) ? (
         <div className="cx-status-bar">
           {state.error ? (
             <span className="cx-error-inline" title={state.error}>{state.error}</span>
-          ) : state.streaming ? (
-            <span className="cx-thinking">
-              <span className="cx-spinner" />
-              <span className="cx-shimmer-text">
-                {step && step.harness
-                  ? t(lang, 'composer.thinking.harness')
-                  : step
-                    ? t(lang, 'composer.thinking.step', { index: step.index, total: step.total })
-                    : t(lang, 'composer.thinking.connecting')}
-              </span>
-            </span>
           ) : exhausted ? (
             <span className="cx-status-text">
               {t(lang, 'composer.exhausted', { budget: exhausted.budget })}
@@ -367,10 +355,10 @@ export default function Composer({ state, store, draft, onDraftConsumed }) {
           }}
         />
         <div className="cx-composer-bar">
-          <div className="cx-menu-wrap">
+          <div className="cx-menu-wrap cx-menu-wrap-model">
             <button
               type="button"
-              className="cx-pill"
+              className="cx-pill cx-model-pill"
               onClick={() => { setPermMenu(false); setMenu(v => !v); }}
               title={t(lang, 'composer.switchModelTip')}
               aria-haspopup="menu"
@@ -518,14 +506,14 @@ export default function Composer({ state, store, draft, onDraftConsumed }) {
 
           <button
             type="button"
-            className={`cx-pill${contextOn ? ' on' : ''}`}
+            className={`cx-context-toggle${contextOn ? ' on' : ''}`}
             onClick={() => store.toggleContext()}
             disabled={!state.configLoaded}
             title={contextOn ? t(lang, 'composer.context.tipOn') : t(lang, 'composer.context.tipOff')}
+            aria-label={contextOn ? t(lang, 'composer.context.on') : t(lang, 'composer.context.off')}
             aria-pressed={contextOn}
           >
             <IconGlobe />
-            <span>{contextOn ? (state.host || t(lang, 'composer.context.on')) : t(lang, 'composer.context.off')}</span>
           </button>
 
           <button
@@ -542,7 +530,7 @@ export default function Composer({ state, store, draft, onDraftConsumed }) {
 
           <span className="cx-spacer" />
 
-          <div className="cx-menu-wrap">
+          <div className="cx-menu-wrap cx-menu-wrap-perm">
             <button
               type="button"
               className={`cx-pill cx-perm-pill${approvalMode === 'turbo' ? ' turbo' : ''}`}

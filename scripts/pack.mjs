@@ -12,10 +12,10 @@ const RELEASE = path.join(ROOT, 'release');
 
 const KEY_CANDIDATES = [
   process.env.CORTEXA_KEY,
-  process.env.MAPUS_KEY,
+  process.env.MAPUS_KEY, // 旧环境变量名，保留兼容
   path.join(ROOT, 'build', 'cortexa.pem'),
   path.join(os.homedir(), '.cortexa', 'cortexa.pem'),
-  path.join(ROOT, 'build', 'mapus.pem'),
+  path.join(ROOT, 'build', 'mapus.pem'), // 旧发布私钥位置，保留兼容
   path.join(os.homedir(), '.mapus', 'mapus.pem')
 ].filter(Boolean);
 const KEY = KEY_CANDIDATES.find(candidate => fs.existsSync(candidate));
@@ -165,7 +165,8 @@ const extFiles = collectDir(DIST, new Set(), (rel, full) => {
   return fs.readFileSync(full);
 });
 const extZipPath = path.join(RELEASE, `cortexa-${version}.zip`);
-const extRes = writeZip(extFiles, 'cortexa/', extZipPath);
+// Chrome Web Store 要求 manifest.json 位于压缩包根目录，这里不能加子目录前缀
+const extRes = writeZip(extFiles, '', extZipPath);
 
 // 2. Package Unified Bridge (cortexa-bridge, lowercase)
 const universalDir = path.join(BRIDGE_DIR, 'cortexa-bridge');
@@ -187,5 +188,9 @@ printEntry('EXT', extZipPath, extRes);
 printEntry('BRIDGE', universalZipPath, universalRes);
 if (hasKey) {
   console.log(`EXT ID     ${extensionId(der)} (manifest.key injected)`);
+} else {
+  console.log('EXT ID     未固定 —— 本次打包没有注入 manifest.key');
+  console.log('           换目录「加载已解压的扩展程序」时扩展 ID 会变，本地数据将留在旧 ID 下。');
+  console.log('           发布前请把发布私钥放到 build/cortexa.pem 或 ~/.cortexa/cortexa.pem。');
 }
 console.log('');

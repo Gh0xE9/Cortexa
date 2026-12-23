@@ -6,9 +6,9 @@ import { createRequire } from 'node:module';
 const require = createRequire(import.meta.url);
 
 function loadAgent(baseUrl) {
-  delete globalThis.MAPUS_AGENT;
+  delete globalThis.CORTEXA_AGENT;
   const store = {
-    mapus_agent: {
+    cortexa_agent: {
       enabled: true,
       backend: 'builtin',
       provider: 'deepseek',
@@ -46,7 +46,7 @@ function loadAgent(baseUrl) {
   delete require.cache[require.resolve('../extension/background/agent.js')];
   require('../extension/background/common.js');
   require('../extension/background/agent.js');
-  return globalThis.MAPUS_AGENT;
+  return globalThis.CORTEXA_AGENT;
 }
 
 test('思考模式下调用工具时必须把 reasoning_content 回传给模型接口', async () => {

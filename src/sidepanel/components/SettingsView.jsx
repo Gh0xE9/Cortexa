@@ -178,6 +178,53 @@ export default function SettingsView({ state, store, fullPage = false }) {
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState(null);
   const copyTimer = useRef(null);
+  const importRef = useRef(null);
+
+  const handleExport = async () => {
+    setBusy(true);
+    try {
+      const payload = await store.exportData();
+      if (!payload) {
+        store.notify(store.tr('toast.exportFailed', { error: '' }), 'error');
+        return;
+      }
+      const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-');
+      const name = `cortexa-backup-${stamp}.json`;
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = name;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 4000);
+      store.notify(store.tr('toast.exportDone', { name }));
+    } catch (error) {
+      store.notify(store.tr('toast.exportFailed', { error: (error && error.message) || String(error) }), 'error');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleImport = async event => {
+    const file = event.target.files && event.target.files[0];
+    event.target.value = '';
+    if (!file) return;
+    if (!confirm(t(lang, 'settings.data.confirmImport'))) return;
+    setBusy(true);
+    try {
+      const payload = JSON.parse(await file.text());
+      const reply = await store.importData(payload);
+      if (!reply || !reply.ok) {
+        store.notify(store.tr('toast.importFailed', { error: (reply && reply.error) || '' }), 'error');
+      }
+    } catch (error) {
+      store.notify(store.tr('toast.importFailed', { error: (error && error.message) || String(error) }), 'error');
+    } finally {
+      setBusy(false);
+    }
+  };
 
   useEffect(() => () => clearTimeout(copyTimer.current), []);
 
@@ -494,7 +541,8 @@ export default function SettingsView({ state, store, fullPage = false }) {
       if (!currentOk) {
         const first = visible[0];
         setDshProvider(first ? first.id : '');
-        setDshModel(first && first.models[0] ? first.models[0].id : '');
+        // 不自动选模型：桥接里的模型 id 是 CLI 的硬编码常量，用户装的版本可能根本没有
+        setDshModel('');
       }
       if (visible.length) {
         setNote({ kind: 'ok', text: t(lang, 'note.providersLoaded', { count: visible.length }) });
@@ -505,6 +553,35 @@ export default function SettingsView({ state, store, fullPage = false }) {
       setDshProviders([]);
       setNote({ kind: 'err', text: (res && res.error) || t(lang, 'note.readErr') });
     }
+  };
+
+  // 桥接侧探测结果有缓存，手动「重新检测」才能立刻拿到最新的后端列表
+  const onRefreshDsh = async () => {
+    setBusy(true);
+    setNote({ kind: '', text: t(lang, 'note.bridgeRefreshing') });
+    const res = await store.refreshBridge({
+      backend: 'dsh',
+      dshUrl: dshUrl.trim() || 'http://127.0.0.1:7356',
+      dshToken: dshToken.trim()
+    });
+    setBusy(false);
+    if (res && res.ok && Array.isArray(res.providers)) {
+      const visible = visibleBridgeProviders(res.providers);
+      setDshProviders(visible);
+      if (dshProvider && !visible.some(p => p.id === dshProvider)) {
+        setDshProvider(visible[0] ? visible[0].id : '');
+        setDshModel('');
+      }
+      if (visible.length) {
+        setNote({ kind: 'ok', text: t(lang, 'note.bridgeRefreshed', { count: visible.length }) });
+        store.notify(t(lang, 'toast.bridgeRefreshed', { count: visible.length }));
+      } else {
+        setNote({ kind: 'err', text: t(lang, 'settings.bridge.empty') });
+      }
+      return;
+    }
+    setDshProviders([]);
+    setNote({ kind: 'err', text: (res && res.error) || t(lang, 'note.bridgeRefreshErr') });
   };
 
   useEffect(() => {
@@ -518,7 +595,7 @@ export default function SettingsView({ state, store, fullPage = false }) {
         if (dshProvider && !visible.some(p => p.id === dshProvider)) {
           const first = visible[0];
           setDshProvider(first ? first.id : '');
-          setDshModel(first && first.models[0] ? first.models[0].id : '');
+          setDshModel('');
         }
       }
     }).catch(() => {});
@@ -600,13 +677,9 @@ export default function SettingsView({ state, store, fullPage = false }) {
                             {isActive ? <em className="cx-badge-active">{t(lang, 'settings.profiles.active')}</em> : null}
                           </div>
                           <div className="cx-profile-sub">
-                            {itemModels.length <= 1 ? (
-                              <>
-                                <span>{item.model}</span>
-                                <span>·</span>
-                              </>
-                            ) : null}
-                            <span>{item.baseUrl}</span>
+                            {itemModels.length <= 1 && item.model ? <span>{item.model}</span> : null}
+                            {itemModels.length <= 1 && item.model && item.baseUrl ? <span>·</span> : null}
+                            {item.baseUrl ? <span>{item.baseUrl}</span> : null}
                           </div>
                           {itemModels.length > 1 ? (
                             <div className="cx-profile-models">
@@ -1003,6 +1076,9 @@ export default function SettingsView({ state, store, fullPage = false }) {
                     <button type="button" className="cx-btn" onClick={onFetchDshModels} disabled={busy}>
                       {t(lang, 'settings.bridge.readModels')}
                     </button>
+                    <button type="button" className="cx-btn" onClick={onRefreshDsh} disabled={busy}>
+                      {t(lang, 'settings.bridge.refresh')}
+                    </button>
                   </div>
                   {note ? <div className={`cx-note ${note.kind}`}>{note.text}</div> : null}
                 </div>
@@ -1094,6 +1170,40 @@ export default function SettingsView({ state, store, fullPage = false }) {
           <div className="cx-group-label">{t(lang, 'settings.data.label')}</div>
           <div className="cx-card">
             <div className="cx-toggle-row">
+              <div className="cx-toggle-info">
+                <b>{t(lang, 'settings.data.backupTitle')}</b>
+                <span>{t(lang, 'settings.data.backupSub')}</span>
+              </div>
+              <div className="cx-btn-group">
+                <button
+                  type="button"
+                  className="cx-btn sm"
+                  onClick={handleExport}
+                  disabled={busy}
+                >
+                  {t(lang, 'settings.data.exportBtn')}
+                </button>
+                <button
+                  type="button"
+                  className="cx-btn sm"
+                  onClick={() => importRef.current && importRef.current.click()}
+                  disabled={busy}
+                >
+                  {t(lang, 'settings.data.importBtn')}
+                </button>
+              </div>
+            </div>
+            <input
+              ref={importRef}
+              type="file"
+              accept="application/json,.json"
+              className="cx-file-input"
+              onChange={handleImport}
+            />
+            <div className="cx-field-hint" style={{ paddingTop: 8 }}>
+              {t(lang, 'settings.data.secretHint')}
+            </div>
+            <div className="cx-toggle-row" style={{ marginTop: 10, paddingTop: 10, borderTop: '1px solid var(--border)' }}>
               <div className="cx-toggle-info">
                 <b>{t(lang, 'settings.data.clearTitle')}</b>
                 <span>{t(lang, 'settings.data.clearSub')}</span>

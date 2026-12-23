@@ -8,6 +8,25 @@ const IS_WIN = process.platform === 'win32';
 const WIN_NEEDS_QUOTES = /[\s"&|<>^();,]/;
 const MODEL_ID_RE = /^[\w.:\/-]{1,100}$/;
 const activeChildren = new Set();
+const SIGKILL_ESCALATION_MS = 3000;
+const DEFAULT_CLI_TIMEOUT_MS = 10 * 60 * 1000;
+
+/** 单次 CLI 运行的超时上限，可用 CORTEXA_CLI_TIMEOUT_MS 覆盖。 */
+export function cliTimeoutMs() {
+  const raw = Number(process.env.CORTEXA_CLI_TIMEOUT_MS);
+  return Number.isFinite(raw) && raw > 0 ? raw : DEFAULT_CLI_TIMEOUT_MS;
+}
+
+/** spawn 失败时给出可操作的提示：CLI 没装是最常见的原因。 */
+export function describeSpawnError(error, { bin, label, envVar }) {
+  if (error && error.code === 'ENOENT') {
+    return new BridgeError(
+      `${label} CLI not found (${bin}). Install it and log in first, or point the bridge at the executable with ${envVar || ''}.`,
+      'cli_not_found'
+    );
+  }
+  return new BridgeError(`Failed to start ${label}: ${(error && error.message) || error}`, 'spawn_failed');
+}
 
 /**
  * Quote a single argument following the MSVCRT command line parsing rules.
@@ -91,6 +110,16 @@ export function killTree(child) {
   } catch (_) {
     try { child.kill('SIGTERM'); } catch (_) { }
   }
+  // CLI 可能忽略 SIGTERM：3 秒后还活着就升级成 SIGKILL，否则进程会残留
+  const timer = setTimeout(() => {
+    if (child.exitCode !== null || child.signalCode !== null) return;
+    try {
+      process.kill(-child.pid, 'SIGKILL');
+    } catch (_) {
+      try { child.kill('SIGKILL'); } catch (_) { }
+    }
+  }, SIGKILL_ESCALATION_MS);
+  if (typeof timer.unref === 'function') timer.unref();
 }
 
 export function killAllChildren() {

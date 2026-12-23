@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
+import { appVersion } from '../src/sidepanel/i18n.js';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -19,6 +20,7 @@ test('插件本体与通用桥接的 version 字段始终一致', () => {
     'extension/manifest.json': manifest.version,
     'package.json': rootPkg.version,
     'bridge/cortexa-bridge/package.json': bridgePkg.version,
+    'src/sidepanel/i18n.js appVersion()': appVersion(),
   };
 
   const distinct = new Set(Object.values(versions));

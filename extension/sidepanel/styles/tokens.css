@@ -3,6 +3,19 @@
   --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', 'Segoe UI', sans-serif;
   --font-mono: 'JetBrains Mono', 'SF Mono', 'Cascadia Code', ui-monospace, Menlo, Consolas, monospace;
 
+  /* Type scale — 5 级字号 + 4 级行高，全局唯一来源 */
+  --fs-micro: 10.5px;
+  --fs-meta: 11px;
+  --fs-label: 11.5px;
+  --fs-small: 12.5px;
+  --fs-body: 13.5px;
+  --fs-lead: 15px;
+  --fs-title: 17px;
+  --lh-tight: 1.35;
+  --lh-snug: 1.5;
+  --lh-normal: 1.62;
+  --lh-relaxed: 1.75;
+
   --bg: #ffffff;
   --bg-canvas: #f7f7f9;
   --bg-elevated: #ffffff;
@@ -17,7 +30,8 @@
 
   --ink: #0e1015;
   --ink-2: #525866;
-  --ink-3: #8a909e;
+  --ink-3: #626a78;
+  --ink-4: #8a90a0;
 
   --accent: #111216;
   --accent-ink: #ffffff;
@@ -68,6 +82,8 @@
   --radius-lg: 14px;
   --radius-xl: 18px;
 
+  --code-scroll-shadow: rgba(15, 23, 42, 0.18);
+
   --shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.04), 0 0 0 1px rgba(15, 23, 42, 0.025);
   --shadow-md: 0 10px 30px -6px rgba(15, 23, 42, 0.12), 0 2px 6px rgba(15, 23, 42, 0.05);
   --shadow-composer: 0 8px 28px -8px rgba(15, 23, 42, 0.09), 0 1px 3px rgba(15, 23, 42, 0.04);
@@ -90,7 +106,8 @@
 
     --ink: #f3f4f7;
     --ink-2: #a0a6b5;
-    --ink-3: #6c7280;
+    --ink-3: #838b9b;
+    --ink-4: #6c7280;
 
     --accent: #f8f9fb;
     --accent-ink: #0b0b0e;
@@ -134,6 +151,8 @@
     --err: #f87171;
     --err-soft: rgba(248, 113, 113, 0.14);
 
+    --code-scroll-shadow: rgba(255, 255, 255, 0.24);
+
     --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.04);
     --shadow-md: 0 16px 40px rgba(0, 0, 0, 0.58), 0 0 0 1px rgba(255, 255, 255, 0.06);
     --shadow-composer: 0 10px 32px rgba(0, 0, 0, 0.48), inset 0 1px 0 rgba(255, 255, 255, 0.06);
@@ -157,7 +176,8 @@
 
   --ink: #f3f4f7;
   --ink-2: #a0a6b5;
-  --ink-3: #6c7280;
+  --ink-3: #838b9b;
+  --ink-4: #6c7280;
 
   --accent: #f8f9fb;
   --accent-ink: #0b0b0e;
@@ -200,6 +220,8 @@
   --warn-soft: rgba(251, 191, 36, 0.14);
   --err: #f87171;
   --err-soft: rgba(248, 113, 113, 0.14);
+
+  --code-scroll-shadow: rgba(255, 255, 255, 0.24);
 
   --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.04);
   --shadow-md: 0 16px 40px rgba(0, 0, 0, 0.58), 0 0 0 1px rgba(255, 255, 255, 0.06);

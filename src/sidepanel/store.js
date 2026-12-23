@@ -103,6 +103,11 @@ export class AgentStore {
     this.bootSeq = 0;
     this.openSeq = 0;
     this.scopeSeq = 0;
+    // 会话切换代号：切换后旧会话的保存回复作废，避免用旧数据重排会话列表
+    this.sessionGen = 0;
+    // 保存请求序号 + 串行链：保证保存按顺序到达后台，旧快照不会盖掉新消息
+    this.saveSeq = 0;
+    this.saveChain = Promise.resolve();
     this.windowId = null;
     this._lastSave = 0;
   }
@@ -201,10 +206,11 @@ export class AgentStore {
     try {
       chrome.storage.onChanged.addListener((changes, area) => {
         if (area !== 'local' || !changes) return;
-        if (changes.mapus_agent) this.loadConfig();
+        if (changes.cortexa_agent || changes.mapus_agent) this.loadConfig();
         if (changes.cortexa_model_profiles || changes.cortexa_active_profile) this.loadProfiles();
-        if (changes.mapus_theme) {
-          const next = changes.mapus_theme.newValue;
+        const themeChange = changes.cortexa_theme || changes.mapus_theme;
+        if (themeChange) {
+          const next = themeChange.newValue;
           const mode = ['auto', 'dark', 'light'].includes(next) ? next : 'auto';
           applyTheme(mode);
           this.set({ theme: mode });
@@ -228,10 +234,18 @@ export class AgentStore {
 
   loadPreferences() {
     try {
-      chrome.storage.local.get(['agent.collapse', 'mapus_theme', 'cortexa_lang'], data => {
+      chrome.storage.local.get(['agent.collapse', 'cortexa_theme', 'mapus_theme', 'cortexa_lang'], data => {
         const collapse = data && data['agent.collapse'];
-        const theme = data && data['mapus_theme'];
+        const hasNewTheme = Boolean(data) && data['cortexa_theme'] !== undefined;
+        const theme = hasNewTheme ? data['cortexa_theme'] : (data && data['mapus_theme']);
         const lang = data && data['cortexa_lang'];
+        // 旧版本的主题存储键迁移到当前键，避免升级后回到默认主题
+        if (!hasNewTheme && data && data['mapus_theme'] !== undefined) {
+          try {
+            chrome.storage.local.set({ cortexa_theme: data['mapus_theme'] });
+            chrome.storage.local.remove('mapus_theme');
+          } catch (_) { }
+        }
         const patch = {};
         if (collapse === 'auto' || collapse === 'all' || collapse === 'none') patch.collapse = collapse;
         if (theme === 'auto' || theme === 'dark' || theme === 'light') {
@@ -271,7 +285,7 @@ export class AgentStore {
     const mode = ['auto', 'dark', 'light'].includes(next) ? next : 'auto';
     applyTheme(mode);
     this.set({ theme: mode });
-    try { chrome.storage.local.set({ mapus_theme: mode }); } catch (_) { }
+    try { chrome.storage.local.set({ cortexa_theme: mode }); } catch (_) { }
   }
 
   cycleTheme() {
@@ -373,6 +387,15 @@ export class AgentStore {
     return await send({ to: 'agent', type: 'AGENT_DSH_MODELS', patch });
   }
 
+  async refreshBridge(patch) {
+    const reply = await send({ to: 'agent', type: 'AGENT_DSH_REFRESH', patch });
+    if (!reply || !reply.ok) {
+      this.notify((reply && reply.error) || this.tr('toast.bridgeRefreshErr'), 'error');
+      return reply || { ok: false, error: this.tr('toast.bridgeRefreshErr') };
+    }
+    return reply;
+  }
+
   async loadProfiles() {
     const reply = await send({ to: 'agent', type: 'AGENT_PROFILES_LIST' });
     if (reply && reply.ok) {
@@ -472,6 +495,9 @@ export class AgentStore {
 
   async bootstrap() {
     const seq = ++this.bootSeq;
+    this.sessionGen += 1;
+    // 先把待保存的消息落盘并清掉定时器，否则 400ms 后的 flush 会因为会话已切换而丢消息
+    if (this.saveTimer) await this.flush();
     this.discard();
     if (!this.state.configLoaded) await this.loadConfig();
     if (seq !== this.bootSeq) return;
@@ -513,6 +539,7 @@ export class AgentStore {
     }
     const seq = ++this.openSeq;
     if (this.saveTimer) this.flush();
+    this.sessionGen += 1;
     this.discard();
     const reply = await send({ to: 'agent', type: 'AGENT_SESSION_GET', id });
     if (seq !== this.openSeq) return;
@@ -546,6 +573,7 @@ export class AgentStore {
 
   newSession() {
     if (this.saveTimer) this.flush();
+    this.sessionGen += 1;
     this.openSeq += 1;
     this.discard();
     this.set({
@@ -571,8 +599,11 @@ export class AgentStore {
   async removeSession(id) {
     const isCurrent = this.state.session && this.state.session.id === id;
     if (isCurrent) {
+      // 删除前先落盘，当前会话最后一条回复才不会丢
+      if (this.saveTimer) await this.flush();
       clearTimeout(this.saveTimer);
       this.saveTimer = null;
+      this.sessionGen += 1;
     }
     await send({ to: 'agent', type: 'AGENT_SESSION_DELETE', id });
     this.set({ sessions: this.state.sessions.filter(item => item.id !== id) });
@@ -581,6 +612,21 @@ export class AgentStore {
       this.set({ messages: [] });
       this.newSession();
     }
+  }
+
+  async exportData() {
+    const reply = await send({ to: 'agent', type: 'AGENT_DATA_EXPORT' });
+    return reply && reply.ok ? reply.payload : null;
+  }
+
+  async importData(payload) {
+    const reply = await send({ to: 'agent', type: 'AGENT_DATA_IMPORT', payload });
+    if (!reply || !reply.ok) return reply || { ok: false, error: this.tr('toast.importFailed') };
+    await this.loadConfig();
+    await this.loadProfiles();
+    await this.loadSessions();
+    this.notify(this.tr('toast.importDone', { count: (reply.restored || []).length }));
+    return reply;
   }
 
   async clearAllSessions() {
@@ -608,7 +654,8 @@ export class AgentStore {
       if (!last.parts.length && !last.error) messages.pop();
       else messages[messages.length - 1] = { ...last, parts: settleRunningTools(last.parts), aborted: true };
     }
-    this.set({ messages, streaming: false, step: null, confirms: [] });
+    // 停止后要清掉上一轮的「已用满 N 步」横幅与旧错误
+    this.set({ messages, streaming: false, step: null, confirms: [], exhausted: null, error: null });
     this.save();
   }
 
@@ -637,11 +684,11 @@ export class AgentStore {
     try {
       if (!this.shotListener) {
         this.shotListener = message => {
-          if (message && message.type === 'MAPUS_SHOT' && message.shot) this.attachShot(message.shot);
+          if (message && message.type === 'CORTEXA_SHOT' && message.shot) this.attachShot(message.shot);
         };
         try { chrome.runtime.onMessage.addListener(this.shotListener); } catch (_) { }
       }
-      const port = chrome.runtime.connect({ name: 'mapus-agent' });
+      const port = chrome.runtime.connect({ name: 'cortexa-agent' });
       port.onMessage.addListener(event => this.onEvent(event));
       port.onDisconnect.addListener(() => {
         this.port = null;
@@ -1026,8 +1073,9 @@ export class AgentStore {
       streaming: false,
       step: null,
       confirms: [],
-      exhausted: !this.harness() && event.exhausted && !aborted
-        ? { steps: Number(event.steps) || 0, budget: Number(event.budget) || 0 }
+      // 桥接模式下只有桥接明确回报步数用尽（budgetExhausted）才显示「已用满 N 步 · 继续执行」
+      exhausted: event.exhausted && !aborted && (!this.harness() || event.budgetExhausted === true)
+        ? { steps: Number(event.steps) || 0, budget: Number(event.budget) || Number(event.steps) || 0 }
         : null,
       error: isError ? (event.message || this.tr('err.modelFailed')) : null
     });
@@ -1047,6 +1095,8 @@ export class AgentStore {
     this.saveTimer = null;
     const session = this.state.session;
     if (!session) return;
+    const gen = this.sessionGen;
+    const seq = ++this.saveSeq;
     const messages = this.state.messages.slice().map(msg => ({
       ...msg,
       parts: (msg.parts || []).map(part => (part && part.type === 'tool' ? { ...part, shot: undefined } : part))
@@ -1054,19 +1104,30 @@ export class AgentStore {
     const tail = messages[messages.length - 1];
     if (tail && tail.role === 'assistant' && !tail.parts.length && !tail.error) messages.pop();
     if (!messages.length) return;
-    const reply = await send({
-      to: 'agent',
-      type: 'AGENT_SESSION_SAVE',
-      session: {
-        id: session.id,
-        site: session.site,
-        url: session.url,
-        title: session.title,
-        createdAt: session.createdAt,
-        messages
-      }
-    });
-    if (!reply || !reply.ok || !reply.meta) return;
+    // 写入必须按发出的先后到达后台，否则旧快照会把新消息盖掉，所以这里串行排队
+    this.saveChain = this.saveChain
+      .then(() => send({
+        to: 'agent',
+        type: 'AGENT_SESSION_SAVE',
+        session: {
+          id: session.id,
+          site: session.site,
+          url: session.url,
+          title: session.title,
+          createdAt: session.createdAt,
+          messages
+        }
+      }))
+      .catch(error => ({ ok: false, error: (error && error.message) || String(error) }));
+    const reply = await this.saveChain;
+    if (!reply || !reply.ok) {
+      // 保存失败要能被用户看到，否则消息静默丢失
+      this.notify(this.tr('toast.sessionSaveErr', { error: (reply && reply.error) || '' }), 'error');
+      return;
+    }
+    if (!reply.meta) return;
+    // 过期回复（会话已切换或已有更新的保存）直接丢弃，避免用旧数据重排会话列表
+    if (gen !== this.sessionGen || seq !== this.saveSeq) return;
     if (this.state.scope === 'site' && reply.meta.site !== this.state.site) return;
     const rest = this.state.sessions.filter(item => item.id !== reply.meta.id);
     this.set({ sessions: [reply.meta, ...rest], sessionsLoaded: true });

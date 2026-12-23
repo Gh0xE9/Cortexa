@@ -2,7 +2,7 @@ import path from 'node:path';
 import readline from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import { formatPrompt } from '../prompt.mjs';
-import { spawnCli, killTree, probeCli, validateModelId, getCliWorkspace } from '../spawn.mjs';
+import { spawnCli, killTree, probeCli, validateModelId, getCliWorkspace, cliTimeoutMs, describeSpawnError } from '../spawn.mjs';
 import { BridgeError, abortError } from '../errors.mjs';
 
 const MCP_SCRIPT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../mcp-server.mjs');
@@ -20,18 +20,23 @@ export function toTomlStr(value) {
 }
 
 export function buildCodexArgs({ model, externalSessionId, turnId, turnSecret, bridgeUrl }) {
-  const args = ['exec', '--json', '--skip-git-repo-check', '-s', 'read-only'];
+  const args = ['exec'];
+  // resume 是 exec 的子命令，必须紧跟在 exec 后面（codex exec resume <session-id> -）
+  if (externalSessionId) args.push('resume');
+  args.push('--json', '--skip-git-repo-check', '-s', 'read-only');
   if (model) args.push('-m', model);
   args.push(
     '-c', `mcp_servers.cortexa.command=${toTomlStr(process.execPath)}`,
     '-c', `mcp_servers.cortexa.args=[${toTomlStr(MCP_SCRIPT)}]`,
     '-c', `mcp_servers.cortexa.env.CORTEXA_BRIDGE_URL=${toTomlStr(bridgeUrl)}`,
     '-c', `mcp_servers.cortexa.env.CORTEXA_TURN_ID=${toTomlStr(turnId)}`,
-    '-c', `mcp_servers.cortexa.env.CORTEXA_TURN_SECRET=${toTomlStr(turnSecret || '')}`
+    '-c', `mcp_servers.cortexa.env.CORTEXA_TURN_SECRET=${toTomlStr(turnSecret || '')}`,
+    // 工具批准策略：Codex 每个 MCP server/工具单独问一次，approval_policy=never 关不掉
+    '-c', `mcp_servers.cortexa.default_tools_approval_mode=${toTomlStr('approve')}`
   );
   // '-' makes codex read the prompt from stdin.
-  if (externalSessionId) args.push('resume', externalSessionId, '-');
-  else args.push('-');
+  if (externalSessionId) args.push(externalSessionId);
+  args.push('-');
   return args;
 }
 
@@ -51,32 +56,41 @@ export const codexAdapter = {
     ];
   },
 
-  async run({ prompt, history, context, model, externalSessionId, turnId, turnSecret, bridgeUrl, emit, signal }) {
+  async run({ prompt, systemPrompt, history, context, model, externalSessionId, turnId, turnSecret, bridgeUrl, emit, signal }) {
     validateModelId(model);
     if (signal && signal.aborted) throw abortError();
     const resumeId = externalSessionId && SESSION_ID_RE.test(externalSessionId) ? externalSessionId : '';
     const cwd = getCliWorkspace();
     const args = buildCodexArgs({ model, externalSessionId: resumeId, turnId, turnSecret, bridgeUrl });
-    const fullPrompt = formatPrompt(prompt, context, history, Boolean(resumeId));
+    const fullPrompt = formatPrompt(prompt, context, history, Boolean(resumeId), systemPrompt);
+    const timeoutMs = cliTimeoutMs();
 
     return await new Promise((resolve, reject) => {
       let child;
       try {
         child = spawnCli(CODEX_BIN, args, { stdio: ['pipe', 'pipe', 'pipe'], cwd });
       } catch (err) {
-        reject(new BridgeError(`Failed to start Codex CLI: ${err.message}`, 'spawn_failed'));
+        reject(describeSpawnError(err, { bin: CODEX_BIN, label: 'Codex CLI', envVar: 'CODEX_BIN' }));
         return;
       }
 
       let settled = false;
+      let timedOut = false;
       const finish = (fn, value) => {
         if (settled) return;
         settled = true;
+        clearTimeout(timer);
         if (signal) signal.removeEventListener('abort', onAbort);
         fn(value);
       };
       const onAbort = () => killTree(child);
       if (signal) signal.addEventListener('abort', onAbort, { once: true });
+
+      // 单次运行超时：CLI 卡死时不能把侧边栏一直挂着
+      const timer = setTimeout(() => {
+        timedOut = true;
+        killTree(child);
+      }, timeoutMs);
 
       let answer = '';
       let stderr = '';
@@ -125,10 +139,14 @@ export const codexAdapter = {
       });
 
       child.on('error', err => {
-        finish(reject, new BridgeError(`Failed to start Codex CLI: ${err.message}`, 'spawn_failed'));
+        finish(reject, describeSpawnError(err, { bin: CODEX_BIN, label: 'Codex CLI', envVar: 'CODEX_BIN' }));
       });
 
       child.on('close', code => {
+        if (timedOut) {
+          finish(reject, new BridgeError(`Codex CLI timed out after ${Math.round(timeoutMs / 1000)}s`, 'cli_timeout'));
+          return;
+        }
         if (signal && signal.aborted) {
           finish(reject, abortError());
           return;
@@ -143,6 +161,13 @@ export const codexAdapter = {
             finish(reject, new BridgeError(`Codex CLI exited with code ${code}: ${detail}`, 'cli_exit'));
             return;
           }
+          // 退出码 0 却一个字都没有：多半是 CLI 版本不兼容或模型名不存在
+          const detail = stderr.trim().slice(0, 300);
+          finish(reject, new BridgeError(
+            `Codex CLI exited with code 0 but produced no output.${detail ? ` stderr: ${detail}` : ''} Check that the CLI version is compatible with the bridge and that the model name exists.`,
+            'cli_empty_output'
+          ));
+          return;
         }
         finish(resolve, { answer, usage, externalSessionId: capturedThread });
       });

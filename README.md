@@ -10,7 +10,7 @@ Read any webpage, pick exact elements with a built-in DevTools inspector, watch 
 
 **English** | [简体中文](README.zh-CN.md)
 
-[![Version](https://img.shields.io/badge/version-0.0.3-4F5BD5?style=flat-square)](https://github.com/Gh0xE9/Cortexa/releases)
+[![Version](https://img.shields.io/badge/version-0.0.4-4F5BD5?style=flat-square)](https://github.com/Gh0xE9/Cortexa/releases)
 [![Chrome](https://img.shields.io/badge/Chrome-%E2%89%A5%20120-0EA5E9?style=flat-square)](https://developer.chrome.com/docs/extensions/reference/api/sidePanel)
 [![Manifest](https://img.shields.io/badge/Manifest-V3-10B981?style=flat-square)](extension/manifest.json)
 [![License](https://img.shields.io/badge/License-MIT-111827?style=flat-square)](LICENSE)
@@ -18,16 +18,20 @@ Read any webpage, pick exact elements with a built-in DevTools inspector, watch 
 </div>
 
 <p align="center">
-  <img src="docs/screenshots/hero-workspace.jpg" alt="Cortexa v0.0.3 — AI Browser Agent You Can Watch" width="100%" />
+  <img src="docs/screenshots/hero-workspace.jpg" alt="Cortexa v0.0.4 — AI Browser Agent You Can Watch" width="100%" />
 </p>
 
 ---
 
-## What's New in v0.0.3
+## What's New in v0.0.4
 
-- **Steady macOS-Style Virtual Cursor**: Appears the moment a conversation starts and stays visible throughout the entire run — no jitter or random drift. Shows live frosted-glass status pills (`Thinking…`, `Inspecting DOM`, `Clicking…`, `Typing…`, `Scrolling…`, `Responding…`), press & ripple click feedback, target focus rings, automatic re-attachment after page navigation, and automatic hide/restore around screenshots.
-- **Built-In DevTools (F12) Element Picker**: Click **Pick** right inside the composer bar to inspect any element on the page with authentic Chrome DevTools box-model highlighting (**Content / Padding / Border / Margin**), dashed purple **Flex / Grid** container and item outlines, alignment guides, and an adaptive light/dark dimension tooltip. Supports same-origin `iframe`s; press `Esc` or right-click to cancel.
-- **Structured Element Context**: Picked elements attach as compact chips in the composer and message cards (with queue, cut-in, retry, and session persistence support), automatically supplying the tag, unique CSS selector, text, attributes, coordinates/size, page URL, and trimmed HTML snippet to both built-in models and `cortexa-bridge`.
+- **One Name Everywhere**: the old `mapus` naming is gone — storage keys, background globals, port name, bridge headers and the LICENSE all read **Cortexa**. Existing data migrates itself on first launch, so your model settings and threads survive the rename.
+- **A Local Bridge That Actually Talks to Your CLI**: MCP tools now carry proper annotations, so **Codex CLI** stops silently refusing every browser tool call; tool results are no longer dropped by a too-short timeout; a CLI that exits without saying anything now reports a real error instead of an empty reply; and **Grok / DeepSeek** stream their answer token by token, like the built-in backend.
+- **Your System Prompt Works in Bridge Mode**: the prompt you write in Settings is finally sent to Claude Code / Codex / Grok / DeepSeek instead of being ignored.
+- **Backup & Restore**: Settings → **Local Data & About** → **Export / Import** saves and restores model settings, model profiles and every conversation as one JSON file.
+- **Stable Extension ID**: `npm run key:dev` pins the extension ID to a fixed public key — rebuilding or moving the folder no longer orphans your local data.
+- **Cleaner Side Panel**: the duplicated `Step 1 / 150 · Running` line at the bottom of the composer is gone, and Chinese typography got a proper pass (CJK/Latin spacing, real heading elements, higher-contrast secondary text).
+- **Upload-Ready Packaging**: the Chrome Web Store archive now keeps `manifest.json` at its root, so it can actually be uploaded.
 
 ---
 
@@ -87,7 +91,7 @@ Configure multiple models per provider, switch seamlessly from the composer bar,
 ## Quick Start
 
 ### Option 1: Install from GitHub Releases (Recommended)
-1. Download `cortexa-0.0.3.zip` from [GitHub Releases](https://github.com/Gh0xE9/Cortexa/releases) and unzip it.
+1. Download `cortexa-0.0.4.zip` from [GitHub Releases](https://github.com/Gh0xE9/Cortexa/releases) and unzip it.
 2. Open `chrome://extensions` in Chrome and enable **Developer mode** (top right).
 3. Click **Load unpacked** and select the extracted folder.
 4. Click the **Cortexa** icon in Chrome's toolbar to open the side panel, click the gear icon to configure a model or local bridge, and start automating.
@@ -105,11 +109,34 @@ npm test
 
 Load the `dist/` folder (or `extension/`) via **Load unpacked** in `chrome://extensions`.
 
-To build release archives (`release/cortexa-0.0.3.zip` and `release/cortexa-bridge-0.0.3.zip`):
+To build release archives (`release/cortexa-0.0.4.zip` and `release/cortexa-bridge-0.0.4.zip`):
 
 ```bash
 npm run pack:min
 ```
+
+### Extension ID & Local Data Safety
+
+**How you load Cortexa decides your extension ID — and where your data lives.** Chrome derives the ID of an unpacked extension from the **absolute path** of the loaded folder. Rebuild into a different folder and Chrome treats it as a *different extension* with a brand-new `chrome.storage.local` namespace — settings, model profiles and conversation history appear to vanish (they are still sitting under the old ID).
+
+| Install method | Extension ID | Local data |
+| --- | --- | --- |
+| Release zip | Fixed by the release public key | Stable across rebuilds |
+| `Load unpacked` → `dist/` | Derived from the folder's absolute path | Tied to that exact path |
+| `Load unpacked` → `dist/` after `npm run key:dev` | Fixed by `manifest.key` | Stable forever |
+
+Pin the ID once and it never moves again:
+
+```bash
+npm run key:id    # print the current extension ID and whether it is pinned
+npm run key:dev   # pin it: writes a public key into extension/manifest.json
+```
+
+`npm run key:dev` keeps a development private key at `~/.cortexa/cortexa-dev.pem` (outside the repo) and writes only its **public** key into `extension/manifest.json` — public keys are not secret, so the manifest stays under version control and both `extension/` and `dist/` share one ID.
+
+> Pinning changes the ID **once**. Export a backup before pinning, then import it afterwards — otherwise the old history stays stranded under the previous ID.
+
+**Back up before you rebuild.** Settings → **Local Data & About** → **Export backup** saves your model settings, model profiles and every conversation as a single JSON file. **Import backup** restores them on another browser, after a reinstall, or right after pinning the ID.
 
 ---
 
@@ -126,7 +153,7 @@ Connect Cortexa to your local AI CLI tools with zero npm dependencies:
 - **Grok (xAI)** via `XAI_API_KEY`
 - **DeepSeek** via `DEEPSEEK_API_KEY`
 
-Open **Settings -> Models & Endpoints -> Local Bridge**, download `cortexa-bridge-0.0.3.zip` (or copy the built-in **Auto-Setup Prompt** directly into Claude Code / Codex / Cursor), and paste the returned Bridge URL and Token back into Cortexa.
+Open **Settings -> Models & Endpoints -> Local Bridge**, download `cortexa-bridge-0.0.4.zip` (or copy the built-in **Auto-Setup Prompt** directly into Claude Code / Codex / Cursor), and paste the returned Bridge URL and Token back into Cortexa.
 
 Or run it directly from source:
 

@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import { extensionId } from './identity.mjs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
@@ -7,7 +8,7 @@ import { createRequire } from 'node:module';
 const require = createRequire(import.meta.url);
 const MODULE_DIRS = [
   process.env.CORTEXA_NODE_MODULES,
-  process.env.MAPUS_NODE_MODULES,
+  process.env.MAPUS_NODE_MODULES, // 旧环境变量名，保留兼容
   path.join(process.cwd(), 'node_modules'),
 ].filter(Boolean);
 
@@ -160,3 +161,8 @@ const kb = n => (n / 1024).toFixed(1) + ' KB';
 console.log(`Cortexa 构建完成  level=${LEVEL}  version=${manifest.version}`);
 console.log(`资源文件 ${outFiles.length} 个，合计 ${kb(total)}`);
 console.log(`JS 源 ${kb(stats.raw)} → 产物 ${kb(stats.out)}`);
+if (manifest.key) {
+  console.log(`EXT ID  ${extensionId(Buffer.from(manifest.key, 'base64'))}（manifest.key 固定，跨目录跨机器一致）`);
+} else {
+  console.log('EXT ID  未固定 —— 扩展 ID 随加载目录路径变化，运行 npm run key:dev 可固定');
+}

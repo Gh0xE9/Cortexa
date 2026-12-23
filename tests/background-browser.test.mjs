@@ -51,7 +51,7 @@ globalThis.chrome = {
 
 require('../extension/background/common.js');
 require('../extension/background/browser.js');
-const browser = globalThis.MAPUS_BROWSER;
+const browser = globalThis.CORTEXA_BROWSER;
 
 const methods = (filter = () => true) => sent.filter(filter).map(item => item.method);
 
@@ -206,7 +206,7 @@ test('full-page screenshot uses layout metrics clip, jpeg, height cap, and keeps
   assert.deepEqual(capture.params.clip, { x: 0, y: 0, width: 1281, height: 16384, scale: 1 });
   assert.equal(first.truncated, true);
   await browser.screenshot(1, { fullPage: true });
-  const shots = sessionStore.mapus_shots;
+  const shots = sessionStore.cortexa_shots;
   assert.equal(shots.filter(shot => shot.fullPage).length, 1);
   assert.match(shots[0].dataUrl, /^data:image\/jpeg;base64,/);
 });

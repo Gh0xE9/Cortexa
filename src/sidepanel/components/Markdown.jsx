@@ -1,7 +1,7 @@
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import { parseBlocks, parseInline, safeHref } from '../markdown.js';
 import { highlightCode } from '../highlight.js';
-import { buildStreamParts } from '../stream.js';
+import { buildStreamParts, autospace } from '../stream.js';
 import { copyText } from '../util.js';
 import { t } from '../i18n.js';
 import { IconCheck, IconCopy } from './icons.jsx';
@@ -46,10 +46,11 @@ function CodeBlock({ lang, text, uiLang = 'auto' }) {
 function withBreaks(text, keyPrefix, streamReveal = false) {
   const lines = String(text).split('\n');
   if (!streamReveal) {
+    // 静态路径：中英混排自动补空格（逐行处理，与流式路径保持一致）
     return lines.map((part, index) => (
       index === 0
-        ? <Fragment key={`${keyPrefix}t${index}`}>{part}</Fragment>
-        : <Fragment key={`${keyPrefix}t${index}`}><br />{part}</Fragment>
+        ? <Fragment key={`${keyPrefix}t${index}`}>{autospace(part)}</Fragment>
+        : <Fragment key={`${keyPrefix}t${index}`}><br />{autospace(part)}</Fragment>
     ));
   }
   return lines.map((part, lineIndex) => {
@@ -168,11 +169,13 @@ function Block({ block, liveBlock = false, uiLang = 'auto' }) {
     );
   }
   if (block.type === 'heading') {
+    // 用真正的 h1–h6 承载标题，读屏可按标题跳转，正文也能形成大纲
+    const Tag = `h${Math.min(6, Math.max(1, block.level))}`;
     return (
-      <div className={`md-h${cls ? ` ${cls}` : ''}`} data-level={block.level}>
+      <Tag className={`md-h${cls ? ` ${cls}` : ''}`} data-level={block.level}>
         <Inline text={block.text} streamReveal={liveBlock} uiLang={uiLang} />
         {liveBlock ? <span className="cx-stream-caret" aria-hidden="true" /> : null}
-      </div>
+      </Tag>
     );
   }
   if (block.type === 'ul' || block.type === 'ol') {
@@ -192,12 +195,29 @@ function Block({ block, liveBlock = false, uiLang = 'auto' }) {
   );
 }
 
+const CJK_RE = /[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]/g;
+const LATIN_RE = /[A-Za-z]/g;
+
+/**
+ * 内容语言判定：以汉字是否占主导为准。
+ * 纯拉丁内容一律按英文排版（即便界面是中文），中文夹杂一个词的英文回答也保留拉丁排版。
+ */
+function detectContentLang(text) {
+  const source = String(text || '');
+  const cjk = (source.match(CJK_RE) || []).length;
+  if (!cjk) return 'en';
+  const latin = (source.match(LATIN_RE) || []).length;
+  const ratio = cjk / (cjk + latin);
+  return cjk >= 2 && ratio >= 0.08 ? 'zh-CN' : 'en';
+}
+
 export default function Markdown({ text, className = 'md', streaming = false, lang = 'auto' }) {
   const blocks = useMemo(() => parseBlocks(text), [text]);
+  const contentLang = useMemo(() => detectContentLang(text), [text]);
   if (!blocks.length) return null;
   const lastIndex = blocks.length - 1;
   return (
-    <div className={className}>
+    <div className={className} lang={contentLang}>
       {blocks.map((block, index) => (
         <Block key={index} block={block} liveBlock={Boolean(streaming) && index === lastIndex} uiLang={lang} />
       ))}

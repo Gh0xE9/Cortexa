@@ -20,7 +20,14 @@ export const PKG_VERSION = (() => {
 
 const MAX_SESSIONS = 200;
 const MAX_BODY_BYTES = 16 * 1024 * 1024;
-const TOOL_TIMEOUT_MS = 60000;
+// 工具自身允许跑 60s，服务端必须比它更宽裕，否则会先于工具失败
+const TOOL_TIMEOUT_MS = 90000;
+// 单个 turn 的最长运行时间，防止侧边栏无限等待
+const DEFAULT_TURN_TIMEOUT_MS = 15 * 60 * 1000;
+function turnTimeoutMs() {
+  const raw = Number(process.env.CORTEXA_TURN_TIMEOUT_MS);
+  return Number.isFinite(raw) && raw > 0 ? raw : DEFAULT_TURN_TIMEOUT_MS;
+}
 const ALLOWED_HEADERS = 'Content-Type, X-Cortexa-Token, X-Mapus-Token, X-Cortexa-Turn-Secret';
 const NO_BACKEND_MESSAGE = 'No available backend: install claude / codex CLI or set XAI_API_KEY / DEEPSEEK_API_KEY';
 
@@ -111,7 +118,7 @@ export function createBridgeServer({ registry, token = '', startedAt = Date.now(
       };
       timer = setTimeout(() => {
         cleanup();
-        reject(Object.assign(new Error(`Browser tool ${tool} timed out (60s)`), { code: 'tool_timeout' }));
+        reject(Object.assign(new Error(`Browser tool ${tool} timed out after ${Math.round(TOOL_TIMEOUT_MS / 1000)}s`), { code: 'tool_timeout' }));
       }, TOOL_TIMEOUT_MS);
       signal.addEventListener('abort', onAbort, { once: true });
       turn.pendingRpc.set(rpcId, {
@@ -150,14 +157,24 @@ export function createBridgeServer({ registry, token = '', startedAt = Date.now(
     try {
       // DNS rebinding protection.
       if (!hostAllowed(req)) {
-        sendJson(res, 403, { ok: false, error: 'Forbidden host', code: 'forbidden_host' });
+        sendJson(res, 403, {
+          ok: false,
+          error: 'Forbidden host',
+          code: 'forbidden_host',
+          hint: 'The bridge only accepts 127.0.0.1 or localhost. Set the bridge address in Cortexa settings back to http://127.0.0.1:7356.'
+        });
         return;
       }
 
       // Only the Chrome extension (or non-browser local clients without Origin) may talk to the bridge.
       const origin = req.headers.origin;
       if (origin !== undefined && !(typeof origin === 'string' && origin.startsWith('chrome-extension://'))) {
-        sendJson(res, 403, { ok: false, error: 'Forbidden origin', code: 'forbidden_origin' });
+        sendJson(res, 403, {
+          ok: false,
+          error: 'Forbidden origin',
+          code: 'forbidden_origin',
+          hint: 'Only the Cortexa extension (chrome-extension://) may drive the bridge. Remove any web page origin from the bridge settings.'
+        });
         return;
       }
       cors = corsHeaders(origin || '');
@@ -244,6 +261,13 @@ export function createBridgeServer({ registry, token = '', startedAt = Date.now(
         return;
       }
 
+      if (req.method === 'POST' && urlPath === '/v1/refresh') {
+        registry.invalidate();
+        const list = await registry.listProviders();
+        send(200, { ok: true, providers: list });
+        return;
+      }
+
       if (req.method === 'POST' && urlPath === '/v1/rpc') {
         const body = await readJson(req);
         const rpcId = String(body.id || '');
@@ -322,8 +346,18 @@ export function createBridgeServer({ registry, token = '', startedAt = Date.now(
         };
 
         const aborter = new AbortController();
-        const turn = { turnId, sessionId, secret: turnSecret, aborter, emit, tools, pendingRpc: new Map() };
+        const turn = { turnId, sessionId, secret: turnSecret, aborter, emit, tools, pendingRpc: new Map(), timedOut: false };
         turns.set(turnId, turn);
+
+        // 看门狗：turn 跑太久就中止并报错，别让侧边栏一直空等
+        const turnLimitMs = turnTimeoutMs();
+        const turnTimer = setTimeout(() => {
+          if (aborter.signal.aborted) return;
+          turn.timedOut = true;
+          emit({ type: 'error', message: `Turn timed out after ${Math.round(turnLimitMs / 1000)}s`, code: 'turn_timeout' });
+          aborter.abort();
+        }, turnLimitMs);
+        if (typeof turnTimer.unref === 'function') turnTimer.unref();
 
         // Abort when the client goes away before the turn finished.
         res.on('close', () => {
@@ -340,9 +374,11 @@ export function createBridgeServer({ registry, token = '', startedAt = Date.now(
         try {
           const result = await adapter.run({
             prompt: String(body.prompt || ''),
+            systemPrompt: typeof body.systemPrompt === 'string' ? body.systemPrompt : '',
             history: Array.isArray(body.history) ? body.history : [],
             context: body.context && typeof body.context === 'object' ? body.context : null,
             model,
+            maxSteps: Number(body.maxSteps) > 0 ? Number(body.maxSteps) : undefined,
             tools: tools.length ? tools : null,
             sessionId,
             externalSessionId,
@@ -367,18 +403,21 @@ export function createBridgeServer({ registry, token = '', startedAt = Date.now(
             emit({
               type: 'done',
               answer: (result && result.answer) || '',
-              usage: (result && result.usage) || null
+              usage: (result && result.usage) || null,
+              exhausted: Boolean(result && result.exhausted)
             });
           }
         } catch (error) {
           if (isAbortError(error) || aborter.signal.aborted) {
-            emit({ type: 'aborted' });
+            // 超时中止时看门狗已经发过 error 事件了，不要再补一条 aborted
+            if (!turn.timedOut) emit({ type: 'aborted' });
           } else {
             const event = { type: 'error', message: (error && error.message) || String(error) };
             if (error && typeof error.code === 'string' && error.code) event.code = error.code;
             emit(event);
           }
         } finally {
+          clearTimeout(turnTimer);
           for (const pending of Array.from(turn.pendingRpc.values())) {
             pending.reject(Object.assign(new Error('Turn finished'), { code: 'turn_finished' }));
           }

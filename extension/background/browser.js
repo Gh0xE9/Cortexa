@@ -1,6 +1,6 @@
 (function () {
   'use strict';
-  if (self.MAPUS_BROWSER) return;
+  if (self.CORTEXA_BROWSER) return;
 
   const { L } = self.CORTEXA_COMMON;
 
@@ -9,7 +9,7 @@
   const LOG_MAX = 300;
   const REF_MAX = 300;
   const SHOT_MAX = 3;
-  const SHOT_KEY = 'mapus_shots';
+  const SHOT_KEY = 'cortexa_shots';
   const IDLE_DETACH_MS = 30000;
   const FULL_PAGE_MAX_HEIGHT = 16384;
 
@@ -73,8 +73,8 @@
     return typeof chrome !== 'undefined' &&
       chrome.scripting &&
       typeof chrome.scripting.executeScript === 'function' &&
-      self.MAPUS_PAGEFN &&
-      typeof self.MAPUS_PAGEFN.cursorControl === 'function';
+      self.CORTEXA_PAGEFN &&
+      typeof self.CORTEXA_PAGEFN.cursorControl === 'function';
   }
 
   function ensureNavListener() {
@@ -108,7 +108,7 @@
       await chrome.scripting.executeScript({
         target: { tabId: id },
         world: 'ISOLATED',
-        func: self.MAPUS_PAGEFN.cursorControl,
+        func: self.CORTEXA_PAGEFN.cursorControl,
         args: [data]
       });
       return true;
@@ -1127,7 +1127,7 @@
         try { await chrome.storage.session.remove(SHOT_KEY); } catch (__) { }
       }
     }
-    chrome.runtime.sendMessage({ type: 'MAPUS_SHOT', shot: { id, dataUrl: entry.dataUrl, url: entry.url, width: entry.width, height: entry.height } }).catch(() => { });
+    chrome.runtime.sendMessage({ type: 'CORTEXA_SHOT', shot: { id, dataUrl: entry.dataUrl, url: entry.url, width: entry.width, height: entry.height } }).catch(() => { });
     return {
       ok: true,
       shotId: id,
@@ -1301,7 +1301,7 @@
     return ids.length;
   }
 
-  self.MAPUS_BROWSER = {
+  self.CORTEXA_BROWSER = {
     attach,
     detach,
     releaseAll,

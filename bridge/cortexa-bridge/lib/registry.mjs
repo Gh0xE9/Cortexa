@@ -9,6 +9,33 @@ function cleanName(name, fallback) {
   return String(name || fallback || '').replace(/\s*\(\s*not detected\s*\)/gi, '').trim() || String(fallback || '');
 }
 
+/** 远端模型表优先，本地静态表里没出现过的模型补在后面。 */
+function mergeModels(remote, local) {
+  const out = [];
+  const seen = new Set();
+  for (const list of [remote, local]) {
+    for (const m of list || []) {
+      if (!m || !m.id) continue;
+      const id = String(m.id);
+      if (seen.has(id)) continue;
+      seen.add(id);
+      out.push({ id, name: cleanName(m.name, id) });
+    }
+  }
+  return out;
+}
+
+/** 拉取远端模型表时的超时保护：宁可少几个模型，也不能把 /v1/models 拖死。 */
+function withTimeout(promise, ms) {
+  return Promise.race([
+    Promise.resolve(promise),
+    new Promise((_, reject) => {
+      const timer = setTimeout(() => reject(new Error('fetchModels timeout')), ms);
+      if (typeof timer.unref === 'function') timer.unref();
+    })
+  ]);
+}
+
 export function createRegistry(customAdapters = null, options = {}) {
   const cacheMs = Number.isFinite(options.detectCacheMs) ? options.detectCacheMs : DEFAULT_DETECT_CACHE_MS;
   const adapters = new Map();
@@ -51,6 +78,13 @@ export function createRegistry(customAdapters = null, options = {}) {
         const available = await detect(adapter);
         let models = [];
         try { models = adapter.models() || []; } catch (_) { models = []; }
+        // 远端模型表：拉取失败时静默退回静态表，不影响整体可用性
+        if (typeof adapter.fetchModels === 'function') {
+          try {
+            const remote = await withTimeout(adapter.fetchModels(), 6000);
+            if (Array.isArray(remote) && remote.length) models = mergeModels(remote, models);
+          } catch (_) { }
+        }
         return {
           id: adapter.id,
           name: cleanName(adapter.name, adapter.id),

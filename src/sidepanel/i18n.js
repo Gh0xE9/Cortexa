@@ -5,7 +5,7 @@ export function appVersion() {
       if (v) return v;
     }
   } catch (_) { }
-  return '0.0.3';
+  return '0.0.4';
 }
 
 export const BRIDGE_URLS = {
@@ -50,9 +50,6 @@ export const MESSAGES = {
     'composer.cutIn': '插队',
     'composer.cutInTip': '中止当前生成并立即插队发送此条',
     'composer.removeQueued': '移出队列',
-    'composer.thinking.harness': '正在思考与操作浏览器…',
-    'composer.thinking.step': '第 {index} / {total} 步 · 执行中',
-    'composer.thinking.connecting': '正在连接…',
     'composer.exhausted': '已达到 {budget} 步上限 · ',
     'composer.continue': '继续执行',
     'composer.notConfigured': '未配置模型 · ',
@@ -205,6 +202,7 @@ export const MESSAGES = {
     'settings.bridge.notDetected': '未检测到',
     'settings.bridge.saveEnable': '保存并启用',
     'settings.bridge.readModels': '读取模型',
+    'settings.bridge.refresh': '重新检测',
 
     'settings.prompt.ph': '留空则使用 Cortexa 默认提示词',
     'settings.prompt.hint': '自定义智能体的角色与行为偏好，留空使用内置默认提示词。',
@@ -230,6 +228,12 @@ export const MESSAGES = {
     'settings.data.clearBtn': '清空会话',
     'settings.data.confirmClear': '确定清空全部本地会话记录吗？',
     'settings.data.about': 'Cortexa v{version} · Chrome Manifest V3 侧边栏智能体 · 所有配置与对话均仅保存在本机浏览器。',
+    'settings.data.backupTitle': '导出 / 导入本地数据',
+    'settings.data.backupSub': '把模型配置、模型档案与全部会话导出为 JSON，换浏览器或重装扩展后可一键恢复。',
+    'settings.data.exportBtn': '导出备份',
+    'settings.data.importBtn': '导入备份',
+    'settings.data.confirmImport': '导入会覆盖当前本地的模型配置与会话记录，确定继续吗？',
+    'settings.data.secretHint': '备份文件包含 API Key 与桥接令牌，请妥善保管。',
 
     'note.fillUrlModel': '请先填写接口地址 (Base URL) 和模型名称',
     'note.fillUrl': '请先填写 Base URL',
@@ -244,6 +248,9 @@ export const MESSAGES = {
     'note.bridgeOk': '已连上本地桥（{tools} 个浏览器工具）',
     'note.bridgeErr': '连接失败',
     'note.providersLoaded': '已读取 {count} 个服务商',
+    'note.bridgeRefreshing': '正在重新检测本地桥接的后端…',
+    'note.bridgeRefreshed': '重新检测完成，发现 {count} 个服务商',
+    'note.bridgeRefreshErr': '重新检测失败',
     'note.readErr': '读取失败',
 
     'toast.copied': '已复制',
@@ -259,7 +266,12 @@ export const MESSAGES = {
     'toast.deleteErr': '删除失败',
     'toast.profileDeleted': '已删除模型配置',
     'toast.sessionOpenErr': '会话打开失败',
+    'toast.sessionSaveErr': '会话保存失败：{error}',
     'toast.sessionsCleared': '已清空全部本地会话',
+    'toast.exportDone': '已导出 {name}',
+    'toast.exportFailed': '导出失败：{error}',
+    'toast.importDone': '已恢复 {count} 项本地数据',
+    'toast.importFailed': '导入失败：{error}',
     'toast.configureFirst': '请先在设置中配置模型',
     'toast.roundsSet': '单轮上限已设为 {count} 步',
     'toast.streamingOn': '已开启流式输出',
@@ -268,6 +280,8 @@ export const MESSAGES = {
     'toast.contextOff': '已关闭页面上下文',
     'toast.promptSaved': '系统提示词已保存',
     'toast.bridgeEnabled': '已切换到本地桥接',
+    'toast.bridgeRefreshed': '已重新检测本地桥接（{count} 个服务商）',
+    'toast.bridgeRefreshErr': '重新检测本地桥接失败',
 
     'err.disconnected': '与后台的连接中断，请重试',
     'err.connectFailed': '无法连接后台：{msg}',
@@ -363,9 +377,6 @@ export const MESSAGES = {
     'composer.cutIn': 'Prioritize',
     'composer.cutInTip': 'Abort current run and send this message immediately',
     'composer.removeQueued': 'Remove from queue',
-    'composer.thinking.harness': 'Thinking and operating browser…',
-    'composer.thinking.step': 'Step {index} / {total} · Running',
-    'composer.thinking.connecting': 'Connecting…',
     'composer.exhausted': 'Reached {budget}-step limit · ',
     'composer.continue': 'Continue',
     'composer.notConfigured': 'No model configured · ',
@@ -518,6 +529,7 @@ export const MESSAGES = {
     'settings.bridge.notDetected': 'Not detected',
     'settings.bridge.saveEnable': 'Save & Enable',
     'settings.bridge.readModels': 'Fetch Models',
+    'settings.bridge.refresh': 'Re-detect',
 
     'settings.prompt.ph': 'Leave blank to use Cortexa default system prompt',
     'settings.prompt.hint': 'Customize the agent role and behavior. Leave empty to use built-in defaults.',
@@ -543,6 +555,12 @@ export const MESSAGES = {
     'settings.data.clearBtn': 'Clear History',
     'settings.data.confirmClear': 'Delete all local conversation threads?',
     'settings.data.about': 'Cortexa v{version} · Chrome Manifest V3 side-panel agent · All settings and threads stay local.',
+    'settings.data.backupTitle': 'Export / import local data',
+    'settings.data.backupSub': 'Export model settings, profiles and every thread as JSON, then restore them on another browser or after a reinstall.',
+    'settings.data.exportBtn': 'Export backup',
+    'settings.data.importBtn': 'Import backup',
+    'settings.data.confirmImport': 'Importing overwrites the current local model settings and threads. Continue?',
+    'settings.data.secretHint': 'The backup contains API keys and bridge tokens — store it safely.',
 
     'note.fillUrlModel': 'Please enter both Base URL and Model ID',
     'note.fillUrl': 'Please enter Base URL first',
@@ -557,6 +575,9 @@ export const MESSAGES = {
     'note.bridgeOk': 'Bridge connected ({tools} browser tools)',
     'note.bridgeErr': 'Connection failed',
     'note.providersLoaded': 'Loaded {count} providers',
+    'note.bridgeRefreshing': 'Re-detecting the bridge backends…',
+    'note.bridgeRefreshed': 'Re-detected: {count} providers found',
+    'note.bridgeRefreshErr': 'Re-detection failed',
     'note.readErr': 'Failed to load',
 
     'toast.copied': 'Copied',
@@ -572,7 +593,12 @@ export const MESSAGES = {
     'toast.deleteErr': 'Failed to delete',
     'toast.profileDeleted': 'Model profile deleted',
     'toast.sessionOpenErr': 'Failed to open thread',
+    'toast.sessionSaveErr': 'Failed to save the thread: {error}',
     'toast.sessionsCleared': 'All local threads cleared',
+    'toast.exportDone': 'Exported {name}',
+    'toast.exportFailed': 'Export failed: {error}',
+    'toast.importDone': 'Restored {count} local entries',
+    'toast.importFailed': 'Import failed: {error}',
     'toast.configureFirst': 'Please configure a model in Settings first',
     'toast.roundsSet': 'Max tool steps set to {count}',
     'toast.streamingOn': 'Streaming output enabled',
@@ -581,6 +607,8 @@ export const MESSAGES = {
     'toast.contextOff': 'Page context disabled',
     'toast.promptSaved': 'System prompt saved',
     'toast.bridgeEnabled': 'Switched to Local Bridge',
+    'toast.bridgeRefreshed': 'Bridge re-detected ({count} providers)',
+    'toast.bridgeRefreshErr': 'Failed to re-detect the local bridge',
 
     'err.disconnected': 'Background connection lost. Please retry.',
     'err.connectFailed': 'Unable to connect to background: {msg}',
